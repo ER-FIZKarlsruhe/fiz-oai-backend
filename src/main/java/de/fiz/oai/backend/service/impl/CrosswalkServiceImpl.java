@@ -37,6 +37,7 @@ import de.fiz.oai.backend.dao.DAOCrosswalk;
 import de.fiz.oai.backend.dao.DAOItem;
 import de.fiz.oai.backend.exceptions.AlreadyExistsException;
 import de.fiz.oai.backend.exceptions.NotFoundException;
+import de.fiz.oai.backend.exceptions.TransformationLimitException;
 import de.fiz.oai.backend.models.Content;
 import de.fiz.oai.backend.models.Crosswalk;
 import de.fiz.oai.backend.models.Format;
@@ -83,6 +84,9 @@ public class CrosswalkServiceImpl implements CrosswalkService {
     TransformerService transformerService;
 
     private final AtomicBoolean processingRunning = new AtomicBoolean(false);
+
+    /** Processing stops after this many items exceeded the transformation limits (O05). */
+    static final int MAX_LIMIT_FAILURES = 10;
 
     private volatile CrosswalkProcessingStatus crosswalkProcessingStatus;
     private CompletableFuture<Boolean> processCrosswalkFuture;
@@ -219,6 +223,9 @@ public class CrosswalkServiceImpl implements CrosswalkService {
             try {
                 String searchMark = "";
                 AtomicInteger atomicCounter = new AtomicInteger(0);
+                // O05: a stylesheet that runs into the time or output limit for one item will very
+                // likely do so for all of them; stop instead of burning CPU for every item.
+                AtomicInteger limitFailures = new AtomicInteger(0);
 
                 do {
                     SearchResult<String> result = searchService.search(
@@ -233,14 +240,26 @@ public class CrosswalkServiceImpl implements CrosswalkService {
                     crosswalkProcessingStatus.setTotalCount(result.getTotal());
 
                     result.getData().parallelStream().forEach(itemId -> {
+                        if (limitFailures.get() >= MAX_LIMIT_FAILURES) {
+                            return;
+                        }
                         try {
                             processCrosswalkForItem(crosswalk, itemId, updateItemTimestamp);
                             atomicCounter.incrementAndGet();
                             crosswalkProcessingStatus.setProcessedCount(atomicCounter.get());
+                        } catch (TransformationLimitException e) {
+                            limitFailures.incrementAndGet();
+                            LOGGER.error("[ITEM ERROR] Failed to process item: {}: {}", itemId, e.getMessage());
                         } catch (Exception e) {
                             LOGGER.error("[ITEM ERROR] Failed to process item: {}", itemId, e);
                         }
                     });
+
+                    if (limitFailures.get() >= MAX_LIMIT_FAILURES) {
+                        LOGGER.error("[PROCESS] Crosswalk '{}' aborted: {} items exceeded the transformation limits",
+                                name, limitFailures.get());
+                        return false;
+                    }
 
                     searchMark = result.getSearchMark();
 

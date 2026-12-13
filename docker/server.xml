@@ -133,6 +133,9 @@
                        resourceName="UserDatabase"/>
             </Realm>
 
+            <!-- unpackWARs="false": deploy the application as an exploded directory, as the
+                 Dockerfile does. A packed WAR does not start, because Jersey's package scanning
+                 cannot read Tomcat's war: URLs. -->
             <Host name="localhost"  appBase="webapps"
                   unpackWARs="false" autoDeploy="false">
 

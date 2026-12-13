@@ -41,6 +41,10 @@ public abstract class TestContainerManager {
     /** Full-access backend API key of the test Tomcat (see ApiKeyFilter); sent by BaseInstance. */
     protected static final String TEST_API_KEY = "integration-test-api-key-0123456789abcdef";
 
+    // docker/server.xml sets unpackWARs="false", and Jersey's package scanning cannot read a
+    // packed WAR (war: URLs). Like the Dockerfile, the WAR is therefore unpacked before it is
+    // deployed. target/oai-backend is not used: it lacks the WAR's META-INF/MANIFEST.MF, which
+    // /info/version reads.
     private static final String WAR_FILE_PATH = "target/oai-backend.war";
     private static final String CONFIG_FILE_PATH =
             "src/test/resources/fiz-oai-backend-es.properties";
@@ -122,6 +126,31 @@ public abstract class TestContainerManager {
     }
 
 
+    private static File unpackWar(File war) {
+        try {
+            java.nio.file.Path target = java.nio.file.Files.createTempDirectory("oai-backend-war");
+            try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(war)) {
+                for (java.util.zip.ZipEntry entry : java.util.Collections.list(zip.entries())) {
+                    java.nio.file.Path path = target.resolve(entry.getName()).normalize();
+                    if (!path.startsWith(target)) {
+                        throw new IllegalStateException("Invalid WAR entry " + entry.getName());
+                    }
+                    if (entry.isDirectory()) {
+                        java.nio.file.Files.createDirectories(path);
+                    } else {
+                        java.nio.file.Files.createDirectories(path.getParent());
+                        try (java.io.InputStream in = zip.getInputStream(entry)) {
+                            java.nio.file.Files.copy(in, path);
+                        }
+                    }
+                }
+            }
+            return target.toFile();
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException("Cannot unpack " + war, e);
+        }
+    }
+
     private static void startTomcat() {
         if (tomcatContainer != null && tomcatContainer.isRunning()) {
             return;
@@ -129,7 +158,7 @@ public abstract class TestContainerManager {
 
         MountableFile warFile =
                 MountableFile.forHostPath(
-                        new File(WAR_FILE_PATH).getAbsolutePath());
+                        unpackWar(new File(WAR_FILE_PATH)).getAbsolutePath());
 
         MountableFile configFile =
                 MountableFile.forHostPath(
@@ -145,7 +174,7 @@ public abstract class TestContainerManager {
                 .withEnv("OAI_BACKEND_API_KEY", TEST_API_KEY)
                 .withCopyFileToContainer(
                         warFile,
-                        "/usr/local/tomcat/webapps/oai-backend.war")
+                        "/usr/local/tomcat/webapps/oai-backend")
                 .withCopyFileToContainer(
                         configFile,
                         "/usr/local/tomcat/conf/fiz-oai-backend.properties")
