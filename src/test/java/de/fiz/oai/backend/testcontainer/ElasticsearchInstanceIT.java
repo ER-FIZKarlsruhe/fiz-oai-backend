@@ -21,10 +21,17 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import de.fiz.oai.backend.models.Item;
 import de.fiz.oai.backend.models.SearchResult;
 import org.apache.http.HttpStatus;
+import org.apache.http.client.entity.EntityBuilder;
+import org.apache.http.client.methods.CloseableHttpResponse;
+import org.apache.http.client.methods.HttpGet;
+import org.apache.http.client.methods.HttpPost;
+import org.apache.http.client.protocol.HttpClientContext;
+import org.apache.http.entity.ContentType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Assertions;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.*;
@@ -184,6 +191,58 @@ public class ElasticsearchInstanceIT extends BaseInstance {
         return itemResult;
     }
 
+    /**
+     * O06: only backend indices (items<number>) that exist can be reindex targets. Before, any
+     * existing index could be named, and stopping the reindex then deleted it.
+     */
+    @Test
+    public void testReindexTargetMustBeAnExistingBackendIndex() throws Exception {
+        Assertions.assertFalse(startReindex(HttpStatus.SC_BAD_REQUEST, "foreign-index"));
+        Assertions.assertFalse(startReindex(HttpStatus.SC_BAD_REQUEST, "items"));
+        Assertions.assertFalse(startReindex(HttpStatus.SC_BAD_REQUEST, "items999"));
+    }
 
+    /**
+     * O06: stopping a reindex into an existing index must keep that index. Before, the stop path
+     * dropped it, so stopping a reindex into the live index (items1) emptied the OAI interface.
+     */
+    @Test
+    public void testStoppingAReindexIntoTheLiveIndexKeepsIt() throws Exception {
+        createFormatIfNotExisting("oai_dc", "http://www.openarchives.org/OAI/2.0/oai_dc.xsd", "http://www.openarchives.org/OAI/2.0/oai_dc/");
+        createFormatIfNotExisting("radar", "https://radar-service.eu/schemas/descriptive/radar/v09/radar-dataset/", "http://radar-service.eu/schemas/descriptive/radar/v09/radar-dataset/");
+        createFormatIfNotExisting("datacite", "https://schema.datacite.org/meta/kernel-4.0/metadata.xsd", "http://datacite.org/schema/kernel-4");
+        createCrosswalkIfNotExisting("Radar2datacite", "radar", "datacite", "src/test/resources/RadarMD-v9.1-to-DataciteMD-v4_4.xslt");
+        createCrosswalkIfNotExisting("Radar2OAI_DC_v09", "radar", "oai_dc", "src/test/resources/Radar2OAI_DC_v9.1.xsl");
+        createSet("testset", "testset", "this is a testset", List.of("testtag"), HttpStatus.SC_OK);
+
+        createItems(20000);
+
+        // Empty the live index, so the reindex into it has work to do and is still running
+        // when it is stopped
+        String esUrl = "http://localhost:" + ElasticsearchTestContainer.container.getMappedPort(9200) + "/";
+        HttpPost deleteAll = new HttpPost(esUrl + "items1/_delete_by_query?refresh=true&conflicts=proceed");
+        EntityBuilder query = EntityBuilder.create().setText("{\"query\":{\"match_all\":{}}}")
+                .setContentType(ContentType.APPLICATION_JSON);
+        try (CloseableHttpResponse response = getHttpResponse(deleteAll, query, HttpClientContext.create(), false)) {
+            response.getEntity().getContent().readAllBytes();
+            Assertions.assertEquals(HttpStatus.SC_OK, response.getStatusLine().getStatusCode());
+        }
+
+        Assertions.assertTrue(startReindex(HttpStatus.SC_OK, "items1"));
+        awaitReindexHasStarted();
+        stopReindex(HttpStatus.SC_OK);
+        awaitReindexFinished();
+
+        String indices = esGet(esUrl + "_cat/indices");
+        String aliases = esGet(esUrl + "_cat/aliases");
+        Assertions.assertTrue(indices.contains("items1"), "live index was dropped: " + indices);
+        Assertions.assertTrue(aliases.contains("items items1"), "alias no longer points to items1: " + aliases);
+    }
+
+    private String esGet(String url) throws IOException {
+        try (CloseableHttpResponse response = getHttpResponse(new HttpGet(url), EntityBuilder.create(), HttpClientContext.create(), false)) {
+            return new String(response.getEntity().getContent().readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
 
 }

@@ -38,6 +38,9 @@ public abstract class TestContainerManager {
     protected static Network network;
     protected static GenericContainer<?> tomcatContainer;
 
+    /** Full-access backend API key of the test Tomcat (see ApiKeyFilter); sent by BaseInstance. */
+    protected static final String TEST_API_KEY = "integration-test-api-key-0123456789abcdef";
+
     private static final String WAR_FILE_PATH = "target/oai-backend.war";
     private static final String CONFIG_FILE_PATH =
             "src/test/resources/fiz-oai-backend-es.properties";
@@ -139,6 +142,7 @@ public abstract class TestContainerManager {
         tomcatContainer = new GenericContainer<>("tomcat:11-jre25-temurin")
                 .withExposedPorts(8080)
                 .withNetwork(network)
+                .withEnv("OAI_BACKEND_API_KEY", TEST_API_KEY)
                 .withCopyFileToContainer(
                         warFile,
                         "/usr/local/tomcat/webapps/oai-backend.war")
