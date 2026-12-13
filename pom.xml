@@ -412,6 +412,14 @@
       </plugin>
 
 
+      <!-- Without an explicit version Maven uses surefire 2.12.4, which does not run JUnit 5
+           @Nested tests (ApiKeyFilterTest) -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <version>3.5.2</version>
+      </plugin>
+
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-failsafe-plugin</artifactId>

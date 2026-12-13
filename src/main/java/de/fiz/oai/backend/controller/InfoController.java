@@ -52,7 +52,7 @@ public class InfoController extends AbstractController{
     public String getConfigInfo() throws IOException {
       StringBuilder builder = new StringBuilder();
       for (Map.Entry<Object, Object> entry : Configuration.getInstance().getProperties().entrySet()) {
-          if (entry.getKey().toString().toLowerCase().contains("password")) {
+          if (Configuration.isSecret(entry.getKey().toString())) {
               builder.append(entry.getKey() + " : ***********\n");
           }
           else {

@@ -158,10 +158,19 @@ public class Configuration {
         return applicationConfigured;
     }
 
+    /**
+     * Whether a property holds a secret (password, API key) that must never be logged or
+     * returned by /info/configuration. The read API key would otherwise reveal the full key.
+     */
+    public static boolean isSecret(String propertyName) {
+        String name = propertyName.toLowerCase();
+        return name.contains("password") || name.contains("apikey") || name.contains("secret");
+    }
+
     public void printConfiguration() {
         StringBuilder builder = new StringBuilder();
         for (Map.Entry<Object, Object> entry : properties.entrySet()) {
-            if (entry.getKey().toString().toLowerCase().contains("password")) {
+            if (isSecret(entry.getKey().toString())) {
                 builder.append(entry.getKey() + " : ***********\n");
             }
             else {
