@@ -1,4 +1,6 @@
-# Accept the risk
-CVE-2023-44981
-CVE-2022-1471
-CVE-2024-52316
+# Trivy ignore list. Every entry needs a reason and a review date, e.g.
+#   CVE-XXXX-YYYY  # <why it does not apply>, review by YYYY-MM-DD
+#
+# 2026-12-13: removed CVE-2023-44981 (ZooKeeper, not shipped), CVE-2022-1471
+# (SnakeYAML, fixed in the shipped 2.x) and CVE-2024-52316 (Tomcat; would hide a
+# real finding in the base image).
