@@ -2,6 +2,44 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.7.4] – 2026-12-14
+
+Security hardening release. **Breaking:** the REST API now requires an API key (see Upgrade notes). Use it together with oai-provider 1.7.4 or later.
+
+### Upgrade notes
+
+* Every request needs an `X-API-Key` header, except `GET /info/version` (health check).
+  * `OAI_BACKEND_API_KEY` (property `security.apiKey`): full access. Give it to administration clients and scripts only.
+  * `OAI_BACKEND_READ_API_KEY` (property `security.readApiKey`), optional: GET and HEAD only. Give it to the oai-provider.
+  * Keys must be at least 32 characters long, for example `openssl rand -hex 32`. Without a valid key the backend answers every request with 503.
+  * The example scripts in fiz-oai-docker send the key from the environment variable `OAI_BACKEND_API_KEY`.
+* `POST /reindex/start` accepts only the name of an existing backend index (`items<N>`) as `indexName`, and answers anything else with 400. Without `indexName` a new index is created, as before.
+* Request bodies are limited to 10 MiB (property `request.maxBodyBytes`); larger requests get 413.
+* Crosswalk transformations are limited to 10 seconds (property `crosswalk.transformTimeoutMillis`) and 10,000,000 characters of output (property `crosswalk.maxOutputChars`). Crosswalk processing stops after 10 items exceeded a limit.
+
+### Security
+
+* Added API-key authentication with a full and a read-only key.
+* Reindexing no longer drops indices it did not create; stopping a reindex into an existing index keeps that index.
+* Added the request size limit and the crosswalk transformation limits described above.
+* Properties containing `password`, `apikey` or `secret` are masked in `/info/configuration` and in the log.
+* Container image: the base image is pinned by digest, the WAR is unpacked at build time, and Tomcat runs read-only with `autoDeploy` and `unpackWARs` disabled.
+
+### Changed
+
+* Replaced `commons-collections` 3.2.2 with `commons-collections4` 4.5.0.
+* `httpmime` is now test-scoped.
+* Cleaned up `.trivyignore`.
+* Pinned `maven-surefire-plugin` to 3.5.2, so that nested JUnit 5 tests run.
+* Integration tests deploy the WAR unpacked, like the container image.
+
+## [1.7.3] – 2026-11-21
+
+### Changed
+
+* Trigger build with new JRE
+* Add CycloneDX
+
 ## [1.7.2] – 2026-10-22
 
 ### Changed

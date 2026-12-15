@@ -1,17 +1,28 @@
-FROM tomcat:11-jre25-temurin
-MAINTAINER "FIZ-Karlsruhe"
+# Unpack the WAR at build time, so the runtime image needs no writable webapps/ directory
+# and Tomcat never has to deploy anything at runtime.
+FROM busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec AS unpack
+COPY target/oai-backend.war /tmp/app.war
+RUN mkdir /app && unzip -q /tmp/app.war -d /app
+
+# Tomcat 11.0.30 on Temurin JRE 25. Pinned by digest for reproducible builds:
+# update tag and digest together, e.g. with
+#   docker buildx imagetools inspect tomcat:<version>-jre25-temurin
+FROM tomcat:11.0.30-jre25-temurin@sha256:3e17eed57dfdbadefbbbc1da872f9e282c61a4bd55b680e76261a83b76c95987
+LABEL maintainer="FIZ-Karlsruhe"
 
 ARG UNAME=oai_backend
 ARG UID=8007
 ARG GID=8007
 
-RUN groupadd -g $GID -o $UNAME
-RUN useradd -m -u $UID -g $GID -o -s /bin/bash $UNAME
-RUN chown -R ${UNAME}:${UNAME} /usr/local/tomcat/
-RUN chmod -R 770 /usr/local/tomcat/
-
-USER $UNAME
+# The Tomcat installation stays owned by root and read-only for the runtime user. The base
+# image already makes logs/, temp/ and work/ writable (mode 1777), which is all Tomcat needs.
+# A file-write bug in the application can therefore not change conf/ or deploy code to webapps/.
+# conf/Catalina/localhost is created here (root-owned) because Tomcat cannot create it at runtime.
+RUN groupadd -g $GID -o $UNAME \
+ && useradd -m -u $UID -g $GID -o -s /bin/bash $UNAME \
+ && mkdir -p /usr/local/tomcat/conf/Catalina/localhost
 
 COPY docker/server.xml /usr/local/tomcat/conf/server.xml
+COPY --from=unpack /app /usr/local/tomcat/webapps/oai-backend
 
-COPY target/oai-backend.war /usr/local/tomcat/webapps
+USER $UNAME

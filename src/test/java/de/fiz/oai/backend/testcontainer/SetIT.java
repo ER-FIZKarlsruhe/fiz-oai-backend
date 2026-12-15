@@ -60,6 +60,13 @@ public class SetIT extends BaseInstance {
                 HttpStatus.SC_OK);
     }
 
+    /** The backend requires the API key on every request, except GET /info/version. */
+    private static HttpGet authorizedGet(String url) {
+        HttpGet get = new HttpGet(url);
+        get.setHeader("X-API-Key", TestContainerManager.TEST_API_KEY);
+        return get;
+    }
+
     @Test
     public void testSetSearchWithResumptionToken() throws Exception {
         ObjectMapper mapper = new ObjectMapper();
@@ -80,7 +87,7 @@ public class SetIT extends BaseInstance {
 
         // Using a simple GET to fetch the full list
         try (CloseableHttpClient client = HttpClients.createDefault();
-             CloseableHttpResponse resp = client.execute(new HttpGet(baseUrl))) {
+             CloseableHttpResponse resp = client.execute(authorizedGet(baseUrl))) {
 
             Assertions.assertEquals(HttpStatus.SC_OK, resp.getStatusLine().getStatusCode());
 
@@ -111,7 +118,7 @@ public class SetIT extends BaseInstance {
                     : searchUrlBase + "?resumptionToken=" + URLEncoder.encode(token, StandardCharsets.UTF_8);
 
             try (CloseableHttpClient client = HttpClients.createDefault();
-                 CloseableHttpResponse resp = client.execute(new HttpGet(url))) {
+                 CloseableHttpResponse resp = client.execute(authorizedGet(url))) {
 
                 Assertions.assertEquals(HttpStatus.SC_OK, resp.getStatusLine().getStatusCode());
 

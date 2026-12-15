@@ -966,6 +966,9 @@ public abstract class BaseInstance extends TestContainerManager {
             requestBase.setConfig(defaultRequestConfig);
         }
 
+        // The backend requires an API key (O01); Elasticsearch ignores the header
+        requestBase.setHeader("X-API-Key", TEST_API_KEY);
+
         // 2. Optimized Entity Building
         if (builder != null && requestBase instanceof HttpEntityEnclosingRequestBase) {
             HttpEntity entity = null;

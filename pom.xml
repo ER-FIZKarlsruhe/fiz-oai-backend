@@ -14,8 +14,8 @@
     <saxon.version>13.0</saxon.version>
     <httpclient.version>4.5.14</httpclient.version>
     <log4j.version>2.26.1</log4j.version>
-    <jackson.version>2.22.4</jackson.version>
-    <jackson.annotation.version>2.22</jackson.annotation.version>
+    <jackson.version>2.23.1</jackson.version>
+    <jackson.annotation.version>2.23</jackson.annotation.version>
 
     <commons.lang.version>3.20.0</commons.lang.version>
     <commons.pool2.version>2.12.1</commons.pool2.version>
@@ -67,7 +67,7 @@
             <dependency>
                 <groupId>io.netty</groupId>
                 <artifactId>netty-bom</artifactId>
-                <version>4.2.17.Final</version>
+                <version>4.2.22.Final</version>
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
@@ -139,9 +139,9 @@
     </dependency>
 
     <dependency>
-      <groupId>commons-collections</groupId>
-      <artifactId>commons-collections</artifactId>
-      <version>3.2.2</version>
+      <groupId>org.apache.commons</groupId>
+      <artifactId>commons-collections4</artifactId>
+      <version>4.5.0</version>
     </dependency>
     <dependency>
       <groupId>commons-io</groupId>
@@ -186,6 +186,8 @@
       <groupId>org.apache.httpcomponents</groupId>
       <artifactId>httpmime</artifactId>
       <version>${httpclient.version}</version>
+      <!-- only the integration tests build multipart requests -->
+      <scope>test</scope>
     </dependency>
 
     <dependency>
@@ -409,6 +411,14 @@
         </configuration>
       </plugin>
 
+
+      <!-- Without an explicit version Maven uses surefire 2.12.4, which does not run JUnit 5
+           @Nested tests (ApiKeyFilterTest) -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <version>3.5.2</version>
+      </plugin>
 
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>

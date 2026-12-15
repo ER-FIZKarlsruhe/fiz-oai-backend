@@ -35,8 +35,9 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Pattern;
 
-import org.apache.commons.collections.CollectionUtils;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.jvnet.hk2.annotations.Service;
 import org.slf4j.Logger;
@@ -82,6 +83,8 @@ public class EsSearchServiceImpl implements SearchService {
     private static final Logger LOGGER = LoggerFactory.getLogger(EsSearchServiceImpl.class);
 
     public static final String ITEMS_ALIAS_INDEX_NAME = "items";
+
+    private static final Pattern BACKEND_INDEX_NAME = Pattern.compile(Pattern.quote(ITEMS_ALIAS_INDEX_NAME) + "\\d+");
 
     public static final String ITEMS_MAPPING_FILENAME_UPDATE_MAPPING = "/WEB-INF/classes/elasticsearch/item_mapping_es_update_mapping";
 
@@ -401,10 +404,34 @@ public class EsSearchServiceImpl implements SearchService {
 
     @Override
     public void dropIndex(final String indexName) throws IOException {
-        if (StringUtils.isNotBlank(indexName)) {
-            ElasticsearchClient client = getElasticsearchClient();
-            client.indices().delete(d -> d.index(indexName));
+        if (StringUtils.isBlank(indexName)) {
+            return;
         }
+        // Never drop an index the backend does not own, and never the live index (O06)
+        if (!isBackendIndexName(indexName)) {
+            LOGGER.error("Refusing to drop index {}: not a backend index ({}<number>)", indexName, ITEMS_ALIAS_INDEX_NAME);
+            return;
+        }
+        ElasticsearchClient client = getElasticsearchClient();
+        if (getAliasedIndexNames(client).contains(indexName)) {
+            LOGGER.error("Refusing to drop index {}: the alias {} points to it", indexName, ITEMS_ALIAS_INDEX_NAME);
+            return;
+        }
+        client.indices().delete(d -> d.index(indexName));
+    }
+
+    /**
+     * Whether the name has the form the backend uses for its own indices: the alias name followed
+     * by a number, e.g. {@code items3}. Only such indices may be reindex targets or be dropped.
+     */
+    public static boolean isBackendIndexName(String indexName) {
+        return indexName != null && BACKEND_INDEX_NAME.matcher(indexName).matches();
+    }
+
+    /** The concrete indices the alias {@value #ITEMS_ALIAS_INDEX_NAME} currently points to. */
+    private Set<String> getAliasedIndexNames(ElasticsearchClient client) throws IOException {
+        GetIndexResponse response = client.indices().get(g -> g.index(ITEMS_ALIAS_INDEX_NAME).ignoreUnavailable(true));
+        return response.indices() == null ? Collections.emptySet() : new HashSet<>(response.indices().keySet());
     }
 
     @Override
@@ -466,14 +493,34 @@ public class EsSearchServiceImpl implements SearchService {
     /**
      * Starts a full reindex process using the given index name.
      * <p>
-     * If an index name is provided, it must already exist.
+     * If an index name is provided, it must be an existing backend index ({@code items<number>}).
+     * Reindexing into it only adds the items it is missing; this also works for the index the
+     * alias currently points to. Such an index is never dropped by this run, not even on stop.
      * Only one reindex process can run at a time.
      *
      * @param indexName the name of an existing index to reindex into, or {@code null} to create a new one
      * @return {@code true} if the reindex process was started successfully, {@code false} otherwise
+     * @throws IllegalArgumentException if indexName is not an existing backend index
      */
     @Override
     public boolean reindexAll(String indexName) {
+        if (StringUtils.isNotBlank(indexName)) {
+            // Validated before starting, so the caller gets an error instead of a silent no-op (O06)
+            if (!isBackendIndexName(indexName)) {
+                throw new IllegalArgumentException("indexName must be a backend index: " + ITEMS_ALIAS_INDEX_NAME + "<number>");
+            }
+            try {
+                if (!checkIndexExists(getElasticsearchClient(), indexName)) {
+                    throw new IllegalArgumentException("Index " + indexName + " does not exist");
+                }
+            } catch (IOException e) {
+                LOGGER.error("Cannot check whether index {} exists", indexName, e);
+                return false;
+            }
+        }
+        // The backend only drops an index on stop if it created that index in this run
+        final boolean createsNewIndex = StringUtils.isBlank(indexName);
+
         // ------------------------------------------------------
         // Atomic guard – only one process allowed at a time
         // ------------------------------------------------------
@@ -579,6 +626,10 @@ public class EsSearchServiceImpl implements SearchService {
                     LOGGER.info("REINDEX status: Remove all old aliases of {}", ITEMS_ALIAS_INDEX_NAME);
                     List<String> allIndices = getAllIndexNames(client);
                     final String newIndexName = reindexStatus.getNewIndexName();
+                    // The indices the alias points to now; they are dropped once it has moved
+                    final Set<String> previouslyAliased = getAliasedIndexNames(client);
+                    previouslyAliased.remove(newIndexName);
+                    reindexStatus.setOriginalIndexName(String.join(",", previouslyAliased));
 
                     UpdateAliasesResponse aliasResponse = client.indices().updateAliases(u -> {
                         for (final String pickedIndex : allIndices) {
@@ -594,19 +645,29 @@ public class EsSearchServiceImpl implements SearchService {
                     LOGGER.info("REINDEX status: alias switch acknowledged: {}", aliasResponse.acknowledged());
 
                     if (aliasResponse.acknowledged()) {
-                        // Delete old index
-                        dropIndex(reindexStatus.getOriginalIndexName());
+                        // Delete the index the alias pointed to before. dropIndex refuses
+                        // anything that is not a backend index or still carries the alias.
+                        for (String previousIndexName : previouslyAliased) {
+                            dropIndex(previousIndexName);
+                        }
                     }
                 } else {
                     // Stop signal received, log all the informations
                     LOGGER.warn("REINDEX status: stop signal received. Current reindex status so far:");
                     LOGGER.warn("REINDEX status: Alias: {}", reindexStatus.getAliasName());
-                    LOGGER.warn("REINDEX status: New index (to drop): {}", reindexStatus.getNewIndexName());
+                    LOGGER.warn("REINDEX status: New index: {}", reindexStatus.getNewIndexName());
                     LOGGER.warn("REINDEX status: Previous index: {}", reindexStatus.getOriginalIndexName());
                     LOGGER.warn("REINDEX status: Count total: {}", reindexStatus.getTotalCount());
                     LOGGER.warn("REINDEX status: Count indexed: {}", reindexStatus.getIndexedCount());
                     LOGGER.warn("REINDEX status: Start time: {}", reindexStatus.getStartTime());
-                    dropIndex(reindexStatus.getNewIndexName());
+                    if (createsNewIndex) {
+                        dropIndex(reindexStatus.getNewIndexName());
+                    } else {
+                        // The caller chose an existing index to continue; it may be the live
+                        // index, and its content predates this run, so it is kept (O06).
+                        LOGGER.warn("REINDEX status: keeping index {}, it was not created by this run",
+                                reindexStatus.getNewIndexName());
+                    }
                 }
 
             } catch (IOException e) {
@@ -792,7 +853,8 @@ public class EsSearchServiceImpl implements SearchService {
      * @throws IOException if an error occurs while communicating with Elasticsearch
      */
     private boolean checkIndexExists(ElasticsearchClient client, String indexName) throws IOException {
-        GetIndexResponse responseIndex = client.indices().get(g -> g.index(indexName));
+        // ignoreUnavailable: a missing index gives an empty result instead of a 404 exception
+        GetIndexResponse responseIndex = client.indices().get(g -> g.index(indexName).ignoreUnavailable(true));
         return responseIndex.indices() != null && !responseIndex.indices().isEmpty();
     }
 

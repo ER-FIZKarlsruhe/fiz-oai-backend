@@ -51,7 +51,13 @@ public class ReindexController extends AbstractController {
   @POST
   @Path("/start")
   public Response startReindexAll(@QueryParam("indexName") String indexName) {
-    if (searchService.reindexAll(indexName)) {
+    boolean started;
+    try {
+      started = searchService.reindexAll(indexName);
+    } catch (IllegalArgumentException e) {
+      return Response.status(Status.BAD_REQUEST).type(MediaType.TEXT_PLAIN).entity(e.getMessage()).build();
+    }
+    if (started) {
       return Response.ok("Reindex process correctly started.").build();
     }
     return Response.status(Status.CONFLICT)
