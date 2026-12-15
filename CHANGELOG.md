@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [1.7.4] – unreleased
+## [1.7.4] – 2026-12-14
 
 Security hardening release. **Breaking:** the REST API now requires an API key (see Upgrade notes). Use it together with oai-provider 1.7.4 or later.
 
