@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Upgrade notes
+
+* `POST`/`PUT /item` and `POST`/`PUT /content` answer 400 if the content is not well-formed XML or contains a DOCTYPE, and `POST`/`PUT /item` if a given `datestamp` does not have the format `yyyy-MM-ddTHH:mm:ssZ`.
+* `POST /format` and `PUT /format/{metadataPrefix}` answer 400 if `schemaLocation` or `schemaNamespace` is not an absolute URI.
+* The resumption token of `GET /set/search` has a new format. Tokens issued by an earlier version are answered with 400; a harvester that is in the middle of a `ListSets` sequence during the update has to start it again.
+
+### Security
+
+* The values above are now checked before they are stored, because the oai-provider publishes them in its OAI-PMH responses.
+* The resumption token of `GET /set/search` no longer carries a Cassandra paging state. It now names the last set of the previous page, and an invalid token is answered with 400 instead of 500.
+* CR and LF in log messages are encoded, so request values (e.g. the path of a rejected request) cannot forge log lines.
+* The log file now also rolls over at 100 MB, and rolled files are deleted after 40 days or once they exceed 5 GB in total, so a flood of requests cannot fill the log volume.
+
 ## [1.7.4] – 2026-12-14
 
 Security hardening release. **Breaking:** the REST API now requires an API key (see Upgrade notes). Use it together with oai-provider 1.7.4 or later.

@@ -1,21 +1,35 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Configuration status="WARN">
+    <!-- %enc{%msg}{CRLF} writes CR and LF in messages as \r and \n, so a logged request value
+         (e.g. the path of a rejected request) cannot start a forged log line. -->
     <Appenders>
         <Console name="Console" target="SYSTEM_OUT">
             <PatternLayout
-                pattern="%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%c{1}] - %msg%n" />
+                pattern="%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%c{1}] - %enc{%msg}{CRLF}%n" />
         </Console>
         <RollingFile name="File"
             fileName="/usr/local/tomcat/logs/oai-backend.log"
-            filePattern="/usr/local/tomcat/logs/oai-backend.log.%d{yyyy-MM-dd}">
+            filePattern="/usr/local/tomcat/logs/oai-backend.log.%d{yyyy-MM-dd}.%i">
             <PatternLayout>
-                <Pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%c{1}] - %msg%n</Pattern>
+                <Pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%c{1}] - %enc{%msg}{CRLF}%n</Pattern>
             </PatternLayout>
             <Policies>
                 <TimeBasedTriggeringPolicy />
+                <SizeBasedTriggeringPolicy size="100 MB" />
             </Policies>
-            <!-- Keep 40 Days of logfiles -->
-            <DefaultRolloverStrategy max="40" />
+            <!-- At most 20 files of 100 MB per day; delete files older than 40 days and the
+                 oldest files once all rolled files together exceed 5 GB, so that a flood of
+                 requests cannot fill the log volume. -->
+            <DefaultRolloverStrategy max="20">
+                <Delete basePath="/usr/local/tomcat/logs" maxDepth="1">
+                    <IfFileName glob="oai-backend.log.*">
+                        <IfAny>
+                            <IfLastModified age="40d" />
+                            <IfAccumulatedFileSize exceeds="5 GB" />
+                        </IfAny>
+                    </IfFileName>
+                </Delete>
+            </DefaultRolloverStrategy>
         </RollingFile>
     </Appenders>
     <Loggers>

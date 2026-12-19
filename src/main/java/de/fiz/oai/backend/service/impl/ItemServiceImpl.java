@@ -15,6 +15,7 @@
  */
 package de.fiz.oai.backend.service.impl;
 
+import de.fiz.oai.backend.utils.InputValidator;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.StringReader;
@@ -157,6 +158,7 @@ public class ItemServiceImpl implements ItemService {
 
     @Override
     public Item create(Item item) throws IOException {
+        validate(item);
 
         // Check for existing item
         Item oldItem = read(item.getIdentifier(), item.getIngestFormat(), false);
@@ -196,6 +198,7 @@ public class ItemServiceImpl implements ItemService {
 
     @Override
     public Item update(Item item) throws IOException {
+        validate(item);
         Item oldItem = read(item.getIdentifier(), null, false);
 
         if (oldItem == null) {
@@ -224,6 +227,14 @@ public class ItemServiceImpl implements ItemService {
         searchService.updateDocument(updateItem);
 
         return updateItem;
+    }
+
+    /** Rejects values that would make the provider's OAI-PMH responses malformed. */
+    private static void validate(Item item) {
+        InputValidator.requireDatestamp(item.getDatestamp());
+        if (item.getContent() != null) {
+            InputValidator.requireWellFormedXml(item.getContent().getContent(), "Item content");
+        }
     }
 
     @Override

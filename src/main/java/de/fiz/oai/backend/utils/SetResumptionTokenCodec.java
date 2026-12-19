@@ -21,41 +21,65 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.util.Base64;
 
+/**
+ * The resumption token of a set listing: the spec of the last set of the previous page and the
+ * position of the next set in the complete list. It holds nothing of the database's paging
+ * state, so a token forged by a client can only name a position in the public set list.
+ */
 public class SetResumptionTokenCodec {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
+    /** Longer specs than this are not accepted from a token. */
+    static final int MAX_SPEC_LENGTH = 1024;
+
     public static class TokenPayload {
 
-        public final String pagingState; // Cassandra paging state
+        public final String lastSpec;
         public final int cursor;
 
         @JsonCreator
-        public TokenPayload(@JsonProperty("ps") String pagingState, @JsonProperty("c") int cursor) {
-            this.pagingState = pagingState;
+        public TokenPayload(@JsonProperty("s") String lastSpec, @JsonProperty("c") int cursor) {
+            this.lastSpec = lastSpec;
             this.cursor = cursor;
+        }
+
+        @JsonProperty("s")
+        public String getLastSpec() {
+            return lastSpec;
+        }
+
+        @JsonProperty("c")
+        public int getCursor() {
+            return cursor;
         }
     }
 
-
-
-    public static String encode(String pagingState, int cursor) {
+    public static String encode(String lastSpec, int cursor) {
         try {
-            TokenPayload payload = new TokenPayload(pagingState, cursor);
-            byte[] json = MAPPER.writeValueAsBytes(payload);
+            byte[] json = MAPPER.writeValueAsBytes(new TokenPayload(lastSpec, cursor));
             return Base64.getUrlEncoder().withoutPadding().encodeToString(json);
         } catch (Exception e) {
             throw new RuntimeException("Failed to encode resumption token", e);
         }
     }
 
+    /**
+     * @throws IllegalArgumentException if the token is not one that {@link #encode} can have made
+     */
     public static TokenPayload decode(String token) {
+        TokenPayload payload;
         try {
             byte[] json = Base64.getUrlDecoder().decode(token);
-            return MAPPER.readValue(json, TokenPayload.class);
+            payload = MAPPER.readValue(json, TokenPayload.class);
         } catch (Exception e) {
-            throw new IllegalArgumentException("Invalid resumption token", e);
+            throw new IllegalArgumentException("Invalid resumption token");
         }
+        if (payload == null || payload.lastSpec == null || payload.lastSpec.isEmpty()
+                || payload.lastSpec.length() > MAX_SPEC_LENGTH || payload.cursor < 0) {
+            throw new IllegalArgumentException("Invalid resumption token");
+        }
+        return payload;
     }
 
 }

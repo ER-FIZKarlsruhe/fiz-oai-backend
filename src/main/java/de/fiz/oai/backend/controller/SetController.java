@@ -108,8 +108,12 @@ public class SetController extends AbstractController {
             @Parameter(description = "Search mark for pagination", required = false) @QueryParam("resumptionToken") String resumptionToken,
             @Context HttpServletRequest request,
             @Context HttpServletResponse response) throws IOException {
-        final ListSetsResult setList = setService.listSets(resumptionToken);
-        return setList;
+        try {
+            return setService.listSets(resumptionToken);
+        } catch (IllegalArgumentException e) {
+            // A token the backend did not issue; the provider answers badResumptionToken
+            throw new BadRequestException("Invalid resumptionToken");
+        }
     }
   
   

@@ -274,7 +274,14 @@ public class CassandraDAOSet implements DAOSet {
   }
 
     /**
+     * One page of sets, in the table's token order.
+     * <p>
+     * A following page is selected by the spec of the last set of the page before
+     * ({@code token(spec) > token(?)}), not by the driver's paging state: the resumption token
+     * comes from an anonymous OAI-PMH client, and a paging state must not be accepted from one.
+     *
      * @param resumptionToken OAI-PMH resumptionToken or null if first page
+     * @throws IllegalArgumentException if the resumptionToken is invalid
      */
     public ListSetsResult listSets(String resumptionToken) {
         ClusterManager manager = ClusterManager.getInstance();
@@ -284,39 +291,30 @@ public class CassandraDAOSet implements DAOSet {
         int setPaginationSize = Integer.parseInt(config.getProperty("set.pagination.size", "100"));
         LOGGER.info("listSets setPaginationSize: {}", setPaginationSize);
 
-        PreparedStatement selectAllSets = session.prepare(
-                "SELECT name, description, spec, tags, xpaths " +
-                        "FROM oai_set"
-        );
-
-        BoundStatement stmt = selectAllSets.bind().setPageSize(setPaginationSize);
+        final String columns = "SELECT name, description, spec, tags, xpaths FROM " + TABLENAME_SET;
+        // One row more than the page size shows whether another page follows
+        final int limit = setPaginationSize + 1;
+        BoundStatement stmt;
         int cursor = 0;
 
         if (resumptionToken != null && !resumptionToken.isBlank()) {
             SetResumptionTokenCodec.TokenPayload payload = SetResumptionTokenCodec.decode(resumptionToken);
             cursor = payload.cursor;
-
-            PagingState pagingState = PagingState.fromString(payload.pagingState);
-            stmt = stmt.setPagingState(pagingState);
+            stmt = session.prepare(columns + " WHERE token(" + SET_SPEC + ") > token(?) LIMIT ?")
+                    .bind(payload.lastSpec, limit);
+        } else {
+            stmt = session.prepare(columns + " LIMIT ?").bind(limit);
         }
 
-        ResultSet rs = session.execute(stmt);
-
-        // Read ONLY the current page:
         List<Set> sets = new ArrayList<>();
-        int pageCount = rs.getAvailableWithoutFetching();
-
-        for (int i = 0; i < pageCount; i++) {
-            Row row = rs.one();
+        for (Row row : session.execute(stmt)) {
             sets.add(populateSet(row));
         }
 
         String nextToken = null;
-        PagingState nextPagingState = rs.getExecutionInfo().getSafePagingState();
-        if (nextPagingState != null) {
-            nextToken = SetResumptionTokenCodec.encode(
-                    nextPagingState.toString(),cursor + sets.size()
-            );
+        if (sets.size() > setPaginationSize) {
+            sets = new ArrayList<>(sets.subList(0, setPaginationSize));
+            nextToken = SetResumptionTokenCodec.encode(sets.get(sets.size() - 1).getSpec(), cursor + sets.size());
         }
 
         return new ListSetsResult(sets, nextToken, cursor, null);
