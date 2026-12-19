@@ -4,9 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-Changes for OAI-PMH 2.0 conformance (phase 2 of the conformance report, findings C-08, C-09, C-11, C-12, C-16). Use this version together with oai-provider 1.8.
+Changes for OAI-PMH 2.0 conformance (phases 2 and 3 of the conformance report, findings C-08, C-09, C-11, C-12, C-13, C-16). Use this version together with oai-provider 1.8.
 
 ### Upgrade notes
+
+* Every content is compared with its format when it is written: the root element must have the format's `schemaNamespace`, and its `xsi:schemaLocation` must contain the pair `schemaNamespace schemaLocation`. This applies to the content a client sends and to the result of every crosswalk. The property `content.formatCheck` decides what happens otherwise:
+  * `warn` (default): the content is stored and the log names the problem. Nothing changes for clients. Look for "does not match the format" in the log after the upgrade.
+  * `reject`: a client's content is answered with 400, and the result of a crosswalk is not stored, so the item does not get that format. Switch to it once the log is clean; only then is every delivered record conformant.
+  * `off`: no check.
+* The oai-provider 1.8 is ready only if the format `oai_dc` has the namespace `http://www.openarchives.org/OAI/2.0/oai_dc/` and the schema `http://www.openarchives.org/OAI/2.0/oai_dc.xsd`. Check `GET /format/oai_dc` before the upgrade.
 
 * The datestamp of an item is the time of the write. `POST /item` and `PUT /item/{identifier}` ignore a `datestamp` in the item JSON by default. A client that has to set its own datestamps, for example to keep them during a migration, needs the new property `item.acceptClientDatestamp=true`. The datestamp must then have the form `yyyy-MM-dd'T'HH:mm:ss'Z'` (UTC, seconds); anything else is answered with 400. Switch the property off again after the import: an item written with a datestamp in the past is missed by every harvester that has already harvested beyond that date.
 * The `searchMark` of `GET /item` is an opaque value that only this backend can produce. Pass it on unchanged. A `searchMark` from an earlier version (the identifier of the last item) is answered with 400, so a harvest that is running during the upgrade has to start again.
@@ -18,6 +24,7 @@ Changes for OAI-PMH 2.0 conformance (phase 2 of the conformance report, findings
 
 ### Fixed
 
+* Updating a content of an item or in a format that does not exist is answered with 404. Before, a missing item gave 500, and a missing format was not noticed.
 * Paging through `GET /item` no longer depends on the last item of a page. The `searchMark` holds the sort values of that item, so the next page is correct when the item was changed or deleted in the meantime. Before, a changed item could make the search skip or repeat items, and a deleted one (with `deletedRecord=no`) ended the request with 500.
 * An invalid `searchMark` is answered with 400 instead of 500.
 * Set membership through an XPath rule stores the set's spec. It stored the set's name, so such items were missing when the set was requested by its spec, and their record headers showed the name as `setSpec`.

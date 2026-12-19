@@ -23,6 +23,7 @@ import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import org.jvnet.hk2.annotations.Service;
 
+import de.fiz.oai.backend.utils.ContentFormatChecker;
 import de.fiz.oai.backend.dao.DAOContent;
 import de.fiz.oai.backend.exceptions.AlreadyExistsException;
 import de.fiz.oai.backend.exceptions.NotFoundException;
@@ -78,6 +79,9 @@ public class ContentServiceImpl implements ContentService {
 		throw new AlreadyExistsException("Content for item " + content.getIdentifier() + " with format " + content.getFormat() + " already exist.");
 	}
 	
+	// Namespace and schema location must be the ones of the format (OAI-PMH 3.4)
+	ContentFormatChecker.checkClientContent(content, format);
+
 	//Save content
     Content newContent = daoContent.create(content);
 
@@ -94,9 +98,19 @@ public class ContentServiceImpl implements ContentService {
 	//Does the item (referenced by identifier) exists?
 	Item item = itemService.read(content.getIdentifier(), null, false);
 	  
+	if (item == null) {
+		throw new NotFoundException("item " + content.getIdentifier() + " not found.");
+	}
+
 	//Does the format (referenced by format) exists?
-	formatService.read(content.getFormat());
-	
+	Format format = formatService.read(content.getFormat());
+	if (format == null) {
+		throw new NotFoundException("format " + content.getFormat() + " not found.");
+	}
+
+	// Namespace and schema location must be the ones of the format (OAI-PMH 3.4)
+	ContentFormatChecker.checkClientContent(content, format);
+
 	//Update content
 	daoContent.delete(item.getIdentifier(), content.getFormat());
     Content newContent = daoContent.create(content);

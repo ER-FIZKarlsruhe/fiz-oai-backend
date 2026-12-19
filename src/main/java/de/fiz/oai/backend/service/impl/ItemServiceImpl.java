@@ -67,6 +67,7 @@ import de.fiz.oai.backend.service.ItemService;
 import de.fiz.oai.backend.service.SearchService;
 import de.fiz.oai.backend.service.TransformerService;
 import de.fiz.oai.backend.utils.Configuration;
+import de.fiz.oai.backend.utils.ContentFormatChecker;
 import de.fiz.oai.backend.utils.XPathHelper;
 
 @Service
@@ -179,6 +180,9 @@ public class ItemServiceImpl implements ItemService {
         // validate(ingestFormat.getSchemaLocation(), new
         // String(item.getContent().getContent(), "UTF-8"));
 
+        // Namespace and schema location must be the ones of the format (OAI-PMH 3.4)
+        ContentFormatChecker.checkClientContent(item.getContent(), ingestFormat);
+
         item.setDatestamp(datestampForWrite(item));
 
         // Create Item
@@ -211,6 +215,10 @@ public class ItemServiceImpl implements ItemService {
         if (ingestFormat == null) {
             throw new UnknownFormatException("Cannot find a Fomat for the given ingestFormat: " + item.getIngestFormat());
         }
+
+        // Namespace and schema location must be the ones of the format (OAI-PMH 3.4).
+        // Checked before the old content is deleted.
+        ContentFormatChecker.checkClientContent(item.getContent(), ingestFormat);
 
         //Delete old content
         deleteAllContent(oldItem);
@@ -483,6 +491,10 @@ public class ItemServiceImpl implements ItemService {
                     crosswalkConten.setContent(newXml);
                     crosswalkConten.setIdentifier(item.getIdentifier());
                     crosswalkConten.setFormat(currentWalk.getFormatTo());
+                    if (!ContentFormatChecker.acceptCrosswalkContent(crosswalkConten,
+                            daoFormat.read(currentWalk.getFormatTo()), currentWalk.getName())) {
+                        continue;
+                    }
                     daoContent.create(crosswalkConten);
                     itemFormats.add(currentWalk.getFormatTo());
                 } else {

@@ -50,6 +50,7 @@ import de.fiz.oai.backend.service.ItemService;
 import de.fiz.oai.backend.service.SearchService;
 import de.fiz.oai.backend.service.TransformerService;
 import de.fiz.oai.backend.utils.Configuration;
+import de.fiz.oai.backend.utils.ContentFormatChecker;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 
@@ -221,6 +222,8 @@ public class CrosswalkServiceImpl implements CrosswalkService {
 
         processCrosswalkFuture = CompletableFuture.supplyAsync(() -> {
             try {
+                // read once: every result of the crosswalk is checked against its target format
+                final Format targetFormat = formatService.read(crosswalk.getFormatTo());
                 String searchMark = "";
                 AtomicInteger atomicCounter = new AtomicInteger(0);
                 // O05: a stylesheet that runs into the time or output limit for one item will very
@@ -244,7 +247,7 @@ public class CrosswalkServiceImpl implements CrosswalkService {
                             return;
                         }
                         try {
-                            processCrosswalkForItem(crosswalk, itemId, updateItemTimestamp);
+                            processCrosswalkForItem(crosswalk, targetFormat, itemId, updateItemTimestamp);
                             atomicCounter.incrementAndGet();
                             crosswalkProcessingStatus.setProcessedCount(atomicCounter.get());
                         } catch (TransformationLimitException e) {
@@ -359,7 +362,7 @@ public class CrosswalkServiceImpl implements CrosswalkService {
         return statusString.toString();
     }
 
-    private void processCrosswalkForItem(Crosswalk crosswalk, String itemId, boolean updateItemTimestamp)
+    private void processCrosswalkForItem(Crosswalk crosswalk, Format targetFormat, String itemId, boolean updateItemTimestamp)
             throws IOException {
         LOGGER.info("processCrosswalkForItem {}", itemId);
         try {
@@ -372,7 +375,10 @@ public class CrosswalkServiceImpl implements CrosswalkService {
                 crosswalkConten.setContent(newXml);
                 crosswalkConten.setIdentifier(itemId);
                 crosswalkConten.setFormat(crosswalk.getFormatTo());
-                daoContent.create(crosswalkConten); //In Cassandra create and update are the same!
+                // Namespace and schema location must be the ones of the target format (OAI-PMH 3.4)
+                if (ContentFormatChecker.acceptCrosswalkContent(crosswalkConten, targetFormat, crosswalk.getName())) {
+                    daoContent.create(crosswalkConten); //In Cassandra create and update are the same!
+                }
             }
 
             // Update item timestamp
