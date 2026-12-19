@@ -152,6 +152,10 @@
                        prefix="localhost_access_log" suffix=".txt"
                        pattern="%h %l %u %t &quot;%r&quot; %s %b" />
 
+                <!-- Error pages of Tomcat itself show neither a stack trace nor the server version -->
+                <Valve className="org.apache.catalina.valves.ErrorReportValve"
+                       showReport="false" showServerInfo="false" />
+
             </Host>
         </Engine>
     </Service>

@@ -42,7 +42,7 @@ import jakarta.ws.rs.ext.Provider;
  * <li>The <b>API key</b> ({@value #API_KEY_PROPERTY} or env {@value #API_KEY_ENV}) allows every
  * operation. It is meant for the admin scripts.</li>
  * <li>The optional <b>read API key</b> ({@value #READ_API_KEY_PROPERTY} or env
- * {@value #READ_API_KEY_ENV}) allows GET and HEAD only. It is meant for the provider, so a
+ * {@value #READ_API_KEY_ENV}) allows GET and HEAD only, and not on /info/configuration and /info/pool. It is meant for the provider, so a
  * compromised provider cannot change or delete backend data.</li>
  * </ul>
  *
@@ -132,6 +132,10 @@ public class ApiKeyFilter implements ContainerRequestFilter {
       return;
     }
     if (matches(readApiKey, presentedBytes)) {
+      if (isAdminInfo(path)) {
+        reject(request, Status.FORBIDDEN, "Read API key cannot read the backend's configuration", method, path);
+        return;
+      }
       if (HttpMethod.GET.equals(method) || HttpMethod.HEAD.equals(method)) {
         return;
       }
@@ -147,6 +151,12 @@ public class ApiKeyFilter implements ContainerRequestFilter {
   }
 
   /** Constant-time comparison, so response timing does not reveal how much of a key matched. */
+  /** /info/configuration and /info/pool describe the installation; only the full key may read them. */
+  private static boolean isAdminInfo(String path) {
+    String normalized = path.startsWith("/") ? path.substring(1) : path;
+    return normalized.equals("info") || (normalized.startsWith("info/") && !normalized.equals("info/version"));
+  }
+
   private static boolean matches(byte[] expected, byte[] presented) {
     return expected != null && MessageDigest.isEqual(expected, presented);
   }
