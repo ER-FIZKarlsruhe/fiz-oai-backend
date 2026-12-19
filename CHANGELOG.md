@@ -2,9 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
-
-### Upgrade notes
+### [1.7.5] – 2026-12-19
 
 * `POST`/`PUT /item` and `POST`/`PUT /content` answer 400 if the content is not well-formed XML or contains a DOCTYPE, and `POST`/`PUT /item` if a given `datestamp` does not have the format `yyyy-MM-ddTHH:mm:ssZ`.
 * `POST /format` and `PUT /format/{metadataPrefix}` answer 400 if `schemaLocation` or `schemaNamespace` is not an absolute URI.
