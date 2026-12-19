@@ -2,23 +2,6 @@
 
 All notable changes to this project will be documented in this file.
 
-### [1.7.5] – 2026-12-19
-
-* `POST`/`PUT /item` and `POST`/`PUT /content` answer 400 if the content is not well-formed XML or contains a DOCTYPE, and `POST`/`PUT /item` if a given `datestamp` does not have the format `yyyy-MM-ddTHH:mm:ssZ`.
-* `POST /format` and `PUT /format/{metadataPrefix}` answer 400 if `schemaLocation` or `schemaNamespace` is not an absolute URI.
-* The resumption token of `GET /set/search` has a new format. Tokens issued by an earlier version are answered with 400; a harvester that is in the middle of a `ListSets` sequence during the update has to start it again.
-* The read-only API key no longer gets `/info/configuration` and `/info/pool` (403); use the full key. `GET /info/version` still needs no key.
-* A 500 answer for an unexpected error now contains only `Internal server error (reference <id>)`. The details are in the backend log under that reference. 404 and 409 answers contain the backend's message without the exception class name in front.
-
-### Security
-
-* The values above are now checked before they are stored, because the oai-provider publishes them in its OAI-PMH responses.
-* The resumption token of `GET /set/search` no longer carries a Cassandra paging state. It now names the last set of the previous page, and an invalid token is answered with 400 instead of 500.
-* CR and LF in log messages are encoded, so request values (e.g. the path of a rejected request) cannot forge log lines.
-* The log file now also rolls over at 100 MB, and rolled files are deleted after 40 days or once they exceed 5 GB in total, so a flood of requests cannot fill the log volume.
-* Error answers no longer contain the root-cause message of unexpected exceptions (driver messages, host names).
-* Tomcat's own error pages show neither a stack trace nor the server version.
-
 ## [Unreleased]
 
 Changes for OAI-PMH 2.0 conformance (phases 2 and 3 of the conformance report, findings C-08, C-09, C-11, C-12, C-13, C-16). Use this version together with oai-provider 1.8.
@@ -30,7 +13,6 @@ Changes for OAI-PMH 2.0 conformance (phases 2 and 3 of the conformance report, f
   * `reject`: a client's content is answered with 400, and the result of a crosswalk is not stored, so the item does not get that format. Switch to it once the log is clean; only then is every delivered record conformant.
   * `off`: no check.
 * The oai-provider 1.8 is ready only if the format `oai_dc` has the namespace `http://www.openarchives.org/OAI/2.0/oai_dc/` and the schema `http://www.openarchives.org/OAI/2.0/oai_dc.xsd`. Check `GET /format/oai_dc` before the upgrade.
-
 * The datestamp of an item is the time of the write. `POST /item` and `PUT /item/{identifier}` ignore a `datestamp` in the item JSON by default. A client that has to set its own datestamps, for example to keep them during a migration, needs the new property `item.acceptClientDatestamp=true`. The datestamp must then have the form `yyyy-MM-dd'T'HH:mm:ss'Z'` (UTC, seconds); anything else is answered with 400. Switch the property off again after the import: an item written with a datestamp in the past is missed by every harvester that has already harvested beyond that date.
 * The `searchMark` of `GET /item` is an opaque value that only this backend can produce. Pass it on unchanged. A `searchMark` from an earlier version (the identifier of the last item) is answered with 400, so a harvest that is running during the upgrade has to start again.
 * Items that got into a set through an XPath rule are indexed under the set's name instead of its spec (see Fixed). Rebuild the search index once after the upgrade (`POST /reindex/start`) to correct them.
@@ -47,6 +29,27 @@ Changes for OAI-PMH 2.0 conformance (phases 2 and 3 of the conformance report, f
 * Set membership through an XPath rule stores the set's spec. It stored the set's name, so such items were missing when the set was requested by its spec, and their record headers showed the name as `setSpec`.
 * `PUT /item/tags/{identifier}` gives the item a new datestamp if the tags change, because tags decide the set membership. A request with the same tags leaves the datestamp alone.
 * An unknown value of the `deletedRecord` property is logged and treated as `persistent`.
+
+## [1.7.5] – 2026-12-19
+
+Security hardening release.
+
+### Upgrade notes
+
+* `POST`/`PUT /item` and `POST`/`PUT /content` answer 400 if the content is not well-formed XML or contains a DOCTYPE, and `POST`/`PUT /item` if a given `datestamp` does not have the format `yyyy-MM-ddTHH:mm:ssZ`.
+* `POST /format` and `PUT /format/{metadataPrefix}` answer 400 if `schemaLocation` or `schemaNamespace` is not an absolute URI.
+* The resumption token of `GET /set/search` has a new format. Tokens issued by an earlier version are answered with 400; a harvester that is in the middle of a `ListSets` sequence during the update has to start it again.
+* The read-only API key no longer gets `/info/configuration` and `/info/pool` (403); use the full key. `GET /info/version` still needs no key.
+* A 500 answer for an unexpected error now contains only `Internal server error (reference <id>)`. The details are in the backend log under that reference. 404 and 409 answers contain the backend's message without the exception class name in front.
+
+### Security
+
+* The values above are now checked before they are stored, because the oai-provider publishes them in its OAI-PMH responses.
+* The resumption token of `GET /set/search` no longer carries a Cassandra paging state. It now names the last set of the previous page, and an invalid token is answered with 400 instead of 500.
+* CR and LF in log messages are encoded, so request values (e.g. the path of a rejected request) cannot forge log lines.
+* The log file now also rolls over at 100 MB, and rolled files are deleted after 40 days or once they exceed 5 GB in total, so a flood of requests cannot fill the log volume.
+* Error answers no longer contain the root-cause message of unexpected exceptions (driver messages, host names).
+* Tomcat's own error pages show neither a stack trace nor the server version.
 
 ## [1.7.4] – 2026-12-14
 
@@ -91,7 +94,6 @@ Security hardening release. **Breaking:** the REST API now requires an API key (
 ### Changed
 
 * Bumped Jackson to 2.22.4.
-
 
 ## [1.7.1] – 2026-09-15
 
@@ -148,8 +150,6 @@ Upgrade netty due to a high CVE
 ### Changed
 
 Upgrade netty due to a high CVE
-
-
 
 ## [1.6.3] – 2026-02-09
 
