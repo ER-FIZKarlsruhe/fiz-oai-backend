@@ -137,6 +137,16 @@ public class ApiKeyFilterTest {
     }
 
     @Test
+    void readApiKeyCannotReadTheConfiguration() {
+      // only the full key gets past the filter (404: the dummy resource has no such path)
+      for (String path : new String[] { "info/configuration", "info/pool", "info" }) {
+        assertEquals(403, get(path, READ_API_KEY), path);
+        assertEquals(404, get(path, API_KEY), path);
+      }
+      assertEquals(200, get("info/version", READ_API_KEY));
+    }
+
+    @Test
     void writesToTheHealthCheckPathStillNeedAKey() {
       assertEquals(401, target("info/version").request().post(Entity.text("x")).getStatus());
     }

@@ -15,6 +15,7 @@
  */
 package de.fiz.oai.backend.service.impl;
 
+import de.fiz.oai.backend.utils.InputValidator;
 import java.io.IOException;
 import java.util.List;
 
@@ -61,6 +62,7 @@ public class ContentServiceImpl implements ContentService {
 
   @Override
   public Content create(Content content) throws IOException {
+    InputValidator.requireWellFormedXml(content.getContent(), "Content");
 	//Does the item (referenced by identifier) exists?
 	Item item = itemService.read(content.getIdentifier(), null, false);
 	if (item == null) {
@@ -95,6 +97,7 @@ public class ContentServiceImpl implements ContentService {
 
   @Override
   public Content update(Content content) throws IOException {
+    InputValidator.requireWellFormedXml(content.getContent(), "Content");
 	//Does the item (referenced by identifier) exists?
 	Item item = itemService.read(content.getIdentifier(), null, false);
 	  

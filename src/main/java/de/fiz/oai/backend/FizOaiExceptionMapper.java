@@ -1,5 +1,8 @@
 package de.fiz.oai.backend;
 
+import de.fiz.oai.backend.exceptions.TransformationLimitException;
+import de.fiz.oai.backend.exceptions.UnknownFormatException;
+import java.util.UUID;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Context;
@@ -20,6 +23,8 @@ public class FizOaiExceptionMapper implements ExceptionMapper<Throwable>, Respon
 
     private final Logger LOGGER = LoggerFactory.getLogger(FizOaiExceptionMapper.class);
 
+    static final String INTERNAL_ERROR_MESSAGE = "Internal server error (reference ";
+
     @Context
     HttpServletRequest request;
 
@@ -34,26 +39,34 @@ public class FizOaiExceptionMapper implements ExceptionMapper<Throwable>, Respon
                 request != null ? request.getMethod() : "unknown", e.getMessage());
             return RequestSizeLimitFilter.tooLarge(e.getMaxBodyBytes());
         }
-        String errorMessage = buildErrorMessage(request, t);
-        LOGGER.error(errorMessage, t);
         if (t instanceof WebApplicationException) {
+            LOGGER.error(buildErrorMessage(request, t), t);
             return ((WebApplicationException) t).getResponse();
         }
-        else if (t instanceof NotFoundException) {
-            return Response.status(404).entity(ExceptionUtils.getRootCauseMessage(t)).type("text/plain").build();
+        // The backend's own exceptions carry a message written for the caller
+        if (t instanceof NotFoundException) {
+            LOGGER.error(buildErrorMessage(request, t), t);
+            return Response.status(404).entity(String.valueOf(t.getMessage())).type("text/plain").build();
         }
-        else if (t instanceof AlreadyExistsException) {
-            return Response.status(409).entity(ExceptionUtils.getRootCauseMessage(t)).type("text/plain").build();
+        if (t instanceof AlreadyExistsException) {
+            LOGGER.error(buildErrorMessage(request, t), t);
+            return Response.status(409).entity(String.valueOf(t.getMessage())).type("text/plain").build();
         }
-        else {
-            return Response.serverError().entity(ExceptionUtils.getRootCauseMessage(t)).type("text/plain").build();
+        if (t instanceof UnknownFormatException || t instanceof TransformationLimitException) {
+            LOGGER.error(buildErrorMessage(request, t), t);
+            return Response.serverError().entity(String.valueOf(t.getMessage())).type("text/plain").build();
         }
+        // Anything else may carry driver messages, host names or other internals: the caller gets
+        // a reference only, and the details are in the log under that reference.
+        String reference = UUID.randomUUID().toString();
+        LOGGER.error("Reference: " + reference + ", " + buildErrorMessage(request, t), t);
+        return Response.serverError().entity(INTERNAL_ERROR_MESSAGE + reference + ")").type("text/plain").build();
     }
 
     private String buildErrorMessage(HttpServletRequest req, Throwable t) {
         StringBuilder message = new StringBuilder();
-        message.append("URL: ").append(getOriginalURL(req));
-        message.append(", Method: ").append(req.getMethod());
+        message.append("URL: ").append(req != null ? getOriginalURL(req) : "unknown");
+        message.append(", Method: ").append(req != null ? req.getMethod() : "unknown");
         message.append(", Message: ").append(ExceptionUtils.getRootCauseMessage(t));
         return message.toString();
     }

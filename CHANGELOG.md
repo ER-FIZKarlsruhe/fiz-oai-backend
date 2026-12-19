@@ -2,6 +2,23 @@
 
 All notable changes to this project will be documented in this file.
 
+### [1.7.5] – 2026-12-19
+
+* `POST`/`PUT /item` and `POST`/`PUT /content` answer 400 if the content is not well-formed XML or contains a DOCTYPE, and `POST`/`PUT /item` if a given `datestamp` does not have the format `yyyy-MM-ddTHH:mm:ssZ`.
+* `POST /format` and `PUT /format/{metadataPrefix}` answer 400 if `schemaLocation` or `schemaNamespace` is not an absolute URI.
+* The resumption token of `GET /set/search` has a new format. Tokens issued by an earlier version are answered with 400; a harvester that is in the middle of a `ListSets` sequence during the update has to start it again.
+* The read-only API key no longer gets `/info/configuration` and `/info/pool` (403); use the full key. `GET /info/version` still needs no key.
+* A 500 answer for an unexpected error now contains only `Internal server error (reference <id>)`. The details are in the backend log under that reference. 404 and 409 answers contain the backend's message without the exception class name in front.
+
+### Security
+
+* The values above are now checked before they are stored, because the oai-provider publishes them in its OAI-PMH responses.
+* The resumption token of `GET /set/search` no longer carries a Cassandra paging state. It now names the last set of the previous page, and an invalid token is answered with 400 instead of 500.
+* CR and LF in log messages are encoded, so request values (e.g. the path of a rejected request) cannot forge log lines.
+* The log file now also rolls over at 100 MB, and rolled files are deleted after 40 days or once they exceed 5 GB in total, so a flood of requests cannot fill the log volume.
+* Error answers no longer contain the root-cause message of unexpected exceptions (driver messages, host names).
+* Tomcat's own error pages show neither a stack trace nor the server version.
+
 ## [Unreleased]
 
 Changes for OAI-PMH 2.0 conformance (phases 2 and 3 of the conformance report, findings C-08, C-09, C-11, C-12, C-13, C-16). Use this version together with oai-provider 1.8.

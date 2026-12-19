@@ -15,6 +15,7 @@
  */
 package de.fiz.oai.backend.service.impl;
 
+import de.fiz.oai.backend.utils.InputValidator;
 import java.io.IOException;
 import java.util.List;
 
@@ -47,6 +48,7 @@ public class FormatServiceImpl implements FormatService {
 
   @Override
   public Format create(Format format) throws IOException {
+    validate(format);
 	// Does the Format already exists?
     Format oldFormat = daoFormat.read(format.getMetadataPrefix());
 	if (oldFormat != null) {
@@ -59,6 +61,7 @@ public class FormatServiceImpl implements FormatService {
 
   @Override
   public Format update(Format format) throws IOException {
+    validate(format);
     Format oldFormat = daoFormat.read(format.getMetadataPrefix());
 
     if (oldFormat == null) {
@@ -70,6 +73,12 @@ public class FormatServiceImpl implements FormatService {
     return updatedFormat;
   }
   
+  /** The provider publishes both values in ListMetadataFormats. */
+  private static void validate(Format format) {
+    InputValidator.requireAbsoluteUri(format.getSchemaLocation(), "Format schemaLocation");
+    InputValidator.requireAbsoluteUri(format.getSchemaNamespace(), "Format schemaNamespace");
+  }
+
   @Override
   public List<Format> readAll() throws IOException {
     List<Format> formatList = daoFormat.readAll();
