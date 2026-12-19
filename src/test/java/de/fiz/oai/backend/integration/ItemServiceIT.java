@@ -30,6 +30,8 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
@@ -95,10 +97,11 @@ public class ItemServiceIT {
 
     @Test
     public void testConfiguration() throws Exception {
-        MockedStatic<Configuration> configurationStatic = Mockito.mockStatic(Configuration.class);
-
-        configurationStatic.when(Configuration::getInstance).thenReturn(configuration);
-        configurationStatic.when(Configuration::getDateformat).thenReturn(new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'"));
+        // closed again, otherwise the static mock stays registered for the tests that follow
+        try (MockedStatic<Configuration> configurationStatic = Mockito.mockStatic(Configuration.class)) {
+            configurationStatic.when(Configuration::getInstance).thenReturn(configuration);
+            configurationStatic.when(Configuration::getDateformat).thenReturn(new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'"));
+        }
         //when(configuration.getProperty(any(), any())).thenAnswer(invocation -> invocation.getRawArguments()[1]);
     }
 
@@ -192,6 +195,120 @@ public class ItemServiceIT {
         }
         assertEquals("content-a", byId.get("id1").getContent().getContent());
         assertEquals("content-b", byId.get("id2").getContent().getContent());
+    }
+
+    /** C-16: the XPath branch must add the setSpec, as the tag branch does, not the set's name. */
+    @Test
+    public void testXPathSetMembershipUsesTheSetSpec() throws Exception {
+        Content content = new Content();
+        content.setIdentifier("id1");
+        content.setFormat("oai_dc");
+        content.setContent("<record><type>article</type></record>");
+        when(daoContent.readFormats("id1")).thenReturn(List.of(content));
+
+        de.fiz.oai.backend.models.Set set = new de.fiz.oai.backend.models.Set();
+        set.setName("Journal articles");
+        set.setSpec("publications:article");
+        set.setxPaths(Map.of("oai_dc", "/record/type[text()='article']"));
+        when(daoSet.readAll()).thenReturn(List.of(set));
+
+        Item item = new Item();
+        item.setIdentifier("id1");
+        ((ItemServiceImpl) itemService).addFormatsAndSets(item);
+
+        assertEquals(java.util.Set.of("publications", "publications:article"), new java.util.HashSet<>(item.getSets()));
+        assertEquals(List.of("oai_dc"), item.getFormats());
+    }
+
+    /** C-12: by default the datestamp is the time of the write, whatever the client sends. */
+    @Test
+    public void testCreateSetsTheDatestampAtWriteTime() throws Exception {
+        long before = System.currentTimeMillis() / 1000 * 1000;
+        Item created = itemService.create(newItemForCreate("1972-05-20T20:33:18Z"));
+        long after = System.currentTimeMillis();
+
+        long datestamp = Configuration.getDateformat().parse(created.getDatestamp()).getTime();
+        assertTrue(datestamp >= before && datestamp <= after, created.getDatestamp());
+    }
+
+    /** With item.acceptClientDatestamp=true an import can carry over its own datestamps. */
+    @Test
+    public void testCreateKeepsTheClientDatestampIfConfigured() throws Exception {
+        Configuration.getInstance().setProperty(ItemServiceImpl.ACCEPT_CLIENT_DATESTAMP_PROPERTY, "true");
+        try {
+            Item created = itemService.create(newItemForCreate("1972-05-20T20:33:18Z"));
+            assertEquals("1972-05-20T20:33:18Z", created.getDatestamp());
+
+            // without a datestamp the item still gets the time of the write
+            Item withoutDatestamp = itemService.create(newItemForCreate(null));
+            assertTrue(withoutDatestamp.getDatestamp().matches("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z"),
+                    withoutDatestamp.getDatestamp());
+
+            // the search index accepts seconds only, and only real dates
+            for (String invalid : new String[] { "1972-05-20T20:33:18.772Z", "1972-05-20", "1972-02-30T00:00:00Z", "yesterday" }) {
+                assertThrows(jakarta.ws.rs.BadRequestException.class,
+                        () -> itemService.create(newItemForCreate(invalid)), invalid);
+            }
+        } finally {
+            Configuration.getInstance().getProperties().remove(ItemServiceImpl.ACCEPT_CLIENT_DATESTAMP_PROPERTY);
+        }
+    }
+
+    private Item newItemForCreate(String datestamp) throws Exception {
+        de.fiz.oai.backend.dao.DAOFormat daoFormat = mock(de.fiz.oai.backend.dao.DAOFormat.class);
+        de.fiz.oai.backend.dao.DAOCrosswalk daoCrosswalk = mock(de.fiz.oai.backend.dao.DAOCrosswalk.class);
+        inject("daoFormat", daoFormat);
+        inject("daoCrosswalk", daoCrosswalk);
+        // lenient: a create that is rejected for its datestamp does not get to the later calls
+        lenient().when(daoFormat.read("radar")).thenReturn(new de.fiz.oai.backend.models.Format());
+        lenient().when(daoCrosswalk.readAll()).thenReturn(List.of());
+        lenient().when(daoItem.read(List.of("id1"))).thenReturn(new HashMap<>());
+        lenient().when(daoItem.create(any(Item.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        Item item = new Item();
+        item.setIdentifier("id1");
+        item.setIngestFormat("radar");
+        item.setDatestamp(datestamp);
+        Content content = new Content();
+        content.setIdentifier("id1");
+        content.setFormat("radar");
+        content.setContent("<record/>");
+        item.setContent(content);
+        return item;
+    }
+
+    /** Tags decide the set membership: changed tags are a change of the record, equal tags are not. */
+    @Test
+    public void testUpdateTagsChangesTheDatestampOnlyIfTheTagsChange() throws Exception {
+        when(daoItem.create(any(Item.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        Map<String, Object> doc = new HashMap<>();
+        doc.put("identifier", "id1");
+        when(searchService.readDocuments(any())).thenReturn(List.of(doc));
+
+        when(daoItem.read(List.of("id1"))).thenAnswer(invocation -> storedItem());
+        Item unchanged = itemService.updateTags("id1", List.of("b", "a"));
+        assertEquals("2020-01-01T00:00:00Z", unchanged.getDatestamp());
+
+        Item changed = itemService.updateTags("id1", List.of("a", "c"));
+        assertNotEquals("2020-01-01T00:00:00Z", changed.getDatestamp());
+        assertEquals(List.of("a", "c"), changed.getTags());
+    }
+
+    private static Map<String, Item> storedItem() {
+        Item item = new Item();
+        item.setIdentifier("id1");
+        item.setIngestFormat("radar");
+        item.setDatestamp("2020-01-01T00:00:00Z");
+        item.setTags(List.of("a", "b"));
+        Map<String, Item> items = new HashMap<>();
+        items.put("id1", item);
+        return items;
+    }
+
+    private void inject(String fieldName, Object value) throws Exception {
+        Field field = ItemServiceImpl.class.getDeclaredField(fieldName);
+        field.setAccessible(true);
+        field.set(itemService, value);
     }
 
 }

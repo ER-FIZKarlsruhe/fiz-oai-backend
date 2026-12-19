@@ -80,13 +80,21 @@ public interface SearchService {
     List<Map<String, Object>> readDocuments(Collection<Item> items) throws IOException;
 
     /**
+     * The lowest datestamp of all items in the search index, deleted items included.
+     *
+     * @return the datestamp (yyyy-MM-dd'T'HH:mm:ss'Z'), or null if there is no item
+     */
+    String getEarliestDatestamp() throws IOException;
+
+    /**
      * @param rows
      * @param set
      * @param format
      * @param fromDate
      * @param untilDate
-     * @param searchMark
-     * @return
+     * @param searchMark the searchMark of the previous page, or null for the first page
+     * @return the identifiers of one page and, if there are more, the searchMark for the next
+     * @throws jakarta.ws.rs.BadRequestException if the searchMark was not issued by this backend
      * @throws IOException
      */
     SearchResult<String> search(Integer rows, String set, String format, Date fromDate, Date untilDate, String searchMark)

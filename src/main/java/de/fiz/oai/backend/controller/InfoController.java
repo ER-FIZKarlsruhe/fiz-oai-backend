@@ -24,7 +24,10 @@ import jakarta.ws.rs.Path;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.MediaType;
 
+import de.fiz.oai.backend.models.RepositoryInfo;
+import de.fiz.oai.backend.service.SearchService;
 import de.fiz.oai.backend.service.TransformerService;
+import de.fiz.oai.backend.service.impl.ItemServiceImpl;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -37,6 +40,9 @@ public class InfoController extends AbstractController{
 
     @Inject
     TransformerService transformerService;
+
+    @Inject
+    SearchService searchService;
 
     @GET
     @Path("/version")
@@ -61,6 +67,19 @@ public class InfoController extends AbstractController{
       }
 
       return builder.toString();
+    }
+
+    /**
+     * What the oai-provider announces in its Identify response: how this backend treats deleted
+     * items, and the lowest datestamp of all items. Both are facts of the backend, so the
+     * provider reads them here instead of repeating them in its own configuration.
+     */
+    @GET
+    @Path("/repository")
+    @Produces(MediaType.APPLICATION_JSON)
+    public RepositoryInfo getRepositoryInfo() throws IOException {
+        return new RepositoryInfo(ItemServiceImpl.effectiveDeletedRecord().getTypeString(),
+                searchService.getEarliestDatestamp());
     }
 
     @GET

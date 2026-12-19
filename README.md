@@ -80,6 +80,17 @@ set.pagination.size=200
     - `transient`: Deleted records persist temporarily.
     - `no`: Deleted records are not persisted.
 
+    The oai-provider reads this setting from `GET /info/repository` and announces it in its
+    Identify response, together with the earliest datestamp of all items.
+
+- **Datestamps**:
+  - `item.acceptClientDatestamp`: Whether `POST /item` and `PUT /item/{identifier}` keep the
+    `datestamp` of the item JSON. Default: `false`, the datestamp is always the time of the
+    write. Set it to `true` only for an import that has to carry over existing datestamps
+    (form `yyyy-MM-dd'T'HH:mm:ss'Z'`, anything else is answered with 400), and switch it off
+    afterwards: harvesters ask for the changes since their last visit and never see an item
+    that is written with an older datestamp.
+
 
 ##  Elasticsearch Index Management
 

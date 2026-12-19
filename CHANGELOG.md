@@ -2,6 +2,28 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+Changes for OAI-PMH 2.0 conformance (phase 2 of the conformance report, findings C-08, C-09, C-11, C-12, C-16). Use this version together with oai-provider 1.8.
+
+### Upgrade notes
+
+* The datestamp of an item is the time of the write. `POST /item` and `PUT /item/{identifier}` ignore a `datestamp` in the item JSON by default. A client that has to set its own datestamps, for example to keep them during a migration, needs the new property `item.acceptClientDatestamp=true`. The datestamp must then have the form `yyyy-MM-dd'T'HH:mm:ss'Z'` (UTC, seconds); anything else is answered with 400. Switch the property off again after the import: an item written with a datestamp in the past is missed by every harvester that has already harvested beyond that date.
+* The `searchMark` of `GET /item` is an opaque value that only this backend can produce. Pass it on unchanged. A `searchMark` from an earlier version (the identifier of the last item) is answered with 400, so a harvest that is running during the upgrade has to start again.
+* Items that got into a set through an XPath rule are indexed under the set's name instead of its spec (see Fixed). Rebuild the search index once after the upgrade (`POST /reindex/start`) to correct them.
+
+### Added
+
+* `GET /info/repository` returns the `deletedRecord` setting and the earliest datestamp of all items as JSON. The oai-provider uses both for its Identify response.
+
+### Fixed
+
+* Paging through `GET /item` no longer depends on the last item of a page. The `searchMark` holds the sort values of that item, so the next page is correct when the item was changed or deleted in the meantime. Before, a changed item could make the search skip or repeat items, and a deleted one (with `deletedRecord=no`) ended the request with 500.
+* An invalid `searchMark` is answered with 400 instead of 500.
+* Set membership through an XPath rule stores the set's spec. It stored the set's name, so such items were missing when the set was requested by its spec, and their record headers showed the name as `setSpec`.
+* `PUT /item/tags/{identifier}` gives the item a new datestamp if the tags change, because tags decide the set membership. A request with the same tags leaves the datestamp alone.
+* An unknown value of the `deletedRecord` property is logged and treated as `persistent`.
+
 ## [1.7.4] – 2026-12-14
 
 Security hardening release. **Breaking:** the REST API now requires an API key (see Upgrade notes). Use it together with oai-provider 1.7.4 or later.

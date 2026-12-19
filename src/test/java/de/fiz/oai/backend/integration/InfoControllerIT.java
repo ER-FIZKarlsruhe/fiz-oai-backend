@@ -31,6 +31,7 @@ import org.slf4j.LoggerFactory;
 
 import de.fiz.oai.backend.FizOaiExceptionMapper;
 import de.fiz.oai.backend.controller.InfoController;
+import de.fiz.oai.backend.service.SearchService;
 import de.fiz.oai.backend.service.TransformerService;
 import jakarta.ws.rs.core.Application;
 import jakarta.ws.rs.core.Response;
@@ -41,6 +42,9 @@ public class InfoControllerIT extends JerseyTest {
 
   @Mock
   private TransformerService transformerService;
+
+  @Mock
+  private SearchService searchService;
   
   private Logger LOGGER = LoggerFactory.getLogger(InfoControllerIT.class);
 
@@ -54,6 +58,7 @@ public class InfoControllerIT extends JerseyTest {
       @Override
       protected void configure() {
         bind(transformerService).to(TransformerService.class);
+        bind(searchService).to(SearchService.class);
       }
     });
     config.register(FizOaiExceptionMapper.class);
@@ -72,6 +77,38 @@ public class InfoControllerIT extends JerseyTest {
     
     //During test this method will return a 204, as the MANIFEST file containing the real version ist not available!
     assertEquals(Status.NO_CONTENT.getStatusCode(), response.getStatus());
+  }
+
+  @Test
+  public void testRepositoryInfo() throws Exception {
+    org.mockito.Mockito.when(searchService.getEarliestDatestamp()).thenReturn("2019-05-01T10:00:00Z");
+
+    Response response = target("/info/repository").request().get();
+
+    assertEquals(Status.OK.getStatusCode(), response.getStatus());
+    String json = response.readEntity(String.class);
+    org.junit.jupiter.api.Assertions.assertTrue(json.contains("\"earliestDatestamp\":\"2019-05-01T10:00:00Z\""), json);
+    org.junit.jupiter.api.Assertions.assertTrue(json.matches(".*\"deletedRecord\":\"(no|transient|persistent)\".*"), json);
+  }
+
+  @Test
+  public void testRepositoryInfoWithoutItems() throws Exception {
+    org.mockito.Mockito.when(searchService.getEarliestDatestamp()).thenReturn(null);
+
+    Response response = target("/info/repository").request().get();
+
+    assertEquals(Status.OK.getStatusCode(), response.getStatus());
+    String json = response.readEntity(String.class);
+    org.junit.jupiter.api.Assertions.assertTrue(json.contains("\"earliestDatestamp\":null"), json);
+  }
+
+  @Test
+  public void testRepositoryInfoFailsIfTheSearchIndexFails() throws Exception {
+    org.mockito.Mockito.when(searchService.getEarliestDatestamp()).thenThrow(new java.io.IOException("index down"));
+
+    Response response = target("/info/repository").request().get();
+
+    assertEquals(Status.INTERNAL_SERVER_ERROR.getStatusCode(), response.getStatus());
   }
   
 }

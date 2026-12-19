@@ -70,10 +70,12 @@ import de.fiz.oai.backend.service.SearchService;
 import de.fiz.oai.backend.utils.Configuration;
 import de.fiz.oai.backend.utils.ElasticsearchClientManager;
 import de.fiz.oai.backend.utils.ResourcesUtils;
+import de.fiz.oai.backend.utils.SearchMarkCodec;
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
 import jakarta.inject.Singleton;
 import jakarta.servlet.ServletContext;
+import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.core.Context;
 
 @Service
@@ -211,8 +213,11 @@ public class EsSearchServiceImpl implements SearchService {
      * @param format the metadata format to filter by
      * @param fromDate the optional start date (inclusive) for datestamp filtering
      * @param untilDate the optional end date (inclusive) for datestamp filtering
-     * @param searchMark the pagination marker indicating where to continue the search
-     * @return a {@link SearchResult} containing item identifiers and pagination information
+     * @param searchMark the searchMark of the previous page (see {@link SearchMarkCodec}), or null
+     *                   for the first page
+     * @return a {@link SearchResult} containing item identifiers and, if there are more, the
+     *         searchMark for the next page
+     * @throws BadRequestException if the searchMark was not issued by this backend
      * @throws IOException if an error occurs while executing the search
      */
 
@@ -224,6 +229,21 @@ public class EsSearchServiceImpl implements SearchService {
             LOGGER.debug("rows: {}", rows);
             LOGGER.debug("format: {}", format);
             LOGGER.debug("searchMark: {}", searchMark);
+        }
+
+        if (rows == null || rows < 1) {
+            throw new BadRequestException("rows must be a positive number");
+        }
+
+        // An unreadable searchMark is the client's mistake (400), not a failure of the search
+        List<FieldValue> searchAfterValues = null;
+        if (StringUtils.isNotBlank(searchMark)) {
+            try {
+                SearchMarkCodec.SearchMark mark = SearchMarkCodec.decode(searchMark);
+                searchAfterValues = List.of(FieldValue.of(mark.datestamp), FieldValue.of(mark.identifier));
+            } catch (IllegalArgumentException e) {
+                throw new BadRequestException("Invalid searchMark QueryParam!");
+            }
         }
 
         ElasticsearchClient client = getElasticsearchClient();
@@ -255,42 +275,22 @@ public class EsSearchServiceImpl implements SearchService {
                     SortOptions.of(s -> s.field(f -> f.field("datestamp"))),
                     SortOptions.of(s -> s.field(f -> f.field("identifier"))));
 
-            List<FieldValue> searchAfterValues = null;
-
-            if (StringUtils.isNotBlank(searchMark)) {
-                Long timestamp = null;
-                Item lastItem = daoItem.read(searchMark);
-                if (lastItem != null) {
-                    //Read the timestamp from the Index!!! Reading the timestamp from the cassandra item can return adifferent value
-                    //and than search_after will not work any more
-                    List<Map<String, Object>> itemDocs = readDocuments(List.of(lastItem));
-                    if (CollectionUtils.isNotEmpty(itemDocs)) {
-                        LOGGER.info("itemDoc: {}", itemDocs.getFirst());
-                        try {
-                            timestamp = Configuration.getDateformat().parse((String) itemDocs.getFirst().get("datestamp")).getTime();
-                        } catch (ParseException e) {
-                            LOGGER.warn(e.getMessage());
-                        }
-                    } else {
-                        LOGGER.warn("Item for searchMark {} not found", searchMark);
-                    }
-                } else {
-                    LOGGER.warn("Item for searchMark {} not found", searchMark);
-                }
-                searchAfterValues = List.of(FieldValue.of(timestamp), FieldValue.of(lastItem.getIdentifier()));
-            }
-
-            SearchRequest searchRequest = buildSearchRequest(query, sortOptions, rows, searchAfterValues);
+            // One hit more than asked for tells whether there is a next page
+            SearchRequest searchRequest = buildSearchRequest(query, sortOptions, rows + 1, searchAfterValues);
 
             LOGGER.debug("searchRequest: {}", searchRequest);
 
             SearchResponse<Void> searchResponse = client.search(searchRequest, Void.class);
 
-            LOGGER.debug("searchResponse: {}", searchResponse.toString());
+            LOGGER.debug("searchResponse: {}", searchResponse);
 
             List<Hit<Void>> searchHits = searchResponse.hits().hits();
-            List<String> idsRetrieved = new ArrayList<>();
+            boolean hasMore = searchHits.size() > rows;
+            if (hasMore) {
+                searchHits = searchHits.subList(0, rows);
+            }
 
+            List<String> idsRetrieved = new ArrayList<>();
             for (Hit<Void> searchHit : searchHits) {
                 idsRetrieved.add(searchHit.id());
             }
@@ -300,37 +300,12 @@ public class EsSearchServiceImpl implements SearchService {
             idResult.setTotal(searchResponse.hits().total().value());
             idResult.setData(idsRetrieved);
 
-            // Send the searchMark if there are elements after it
-            String newSearchMark = null;
-            if (!idsRetrieved.isEmpty()) {
-                newSearchMark = idsRetrieved.get(idsRetrieved.size() - 1);
-                idResult.setSearchMark(newSearchMark);
-            }
-            if (StringUtils.isNotBlank(newSearchMark)) {
-
-                Item newLastItem = daoItem.read(newSearchMark);
-                LOGGER.info("searchRequest: {}", searchRequest);
-                LOGGER.info("searchMark: {}", newSearchMark);
-                LOGGER.info("newLastItem: {}", newLastItem);
-
-                Long timestamp = null;
-                try {
-                    timestamp = Configuration.getDateformat().parse(newLastItem.getDatestamp()).getTime();
-                } catch (ParseException e) {
-                    LOGGER.error(e.getMessage(), e);
-                }
-
-                SearchRequest nextSearchRequest = buildSearchRequest(query, sortOptions, rows,
-                        List.of(FieldValue.of(timestamp), FieldValue.of(newLastItem.getIdentifier())));
-
-                if (LOGGER.isDebugEnabled()) {
-                    LOGGER.debug("newSearchMark: {}", newSearchMark);
-                    LOGGER.debug("searchRequest next elements?: {}", nextSearchRequest);
-                }
-                SearchResponse<Void> nextSearchResponse = client.search(nextSearchRequest, Void.class);
-                if (nextSearchResponse.hits().hits().isEmpty()) {
-                    idResult.setSearchMark(null);
-                }
+            // Send the searchMark only if there are elements after it. It holds the sort values
+            // of the last hit, as the index returned them.
+            if (hasMore) {
+                List<FieldValue> lastSortValues = searchHits.get(searchHits.size() - 1).sort();
+                idResult.setSearchMark(SearchMarkCodec.encode(toMillis(lastSortValues.get(0)),
+                        lastSortValues.get(1).stringValue()));
             }
 
             return idResult;
@@ -339,6 +314,44 @@ public class EsSearchServiceImpl implements SearchService {
             throw new IOException(e);
         }
 
+    }
+
+    /** The sort value of the date field: the index returns it as milliseconds since the epoch. */
+    private static long toMillis(FieldValue sortValue) {
+        if (sortValue.isLong()) {
+            return sortValue.longValue();
+        }
+        if (sortValue.isDouble()) {
+            return (long) sortValue.doubleValue();
+        }
+        return Long.parseLong(sortValue.stringValue());
+    }
+
+    /**
+     * The lowest datestamp of all documents in the index, deleted items included.
+     *
+     * @return the datestamp, or null if the index is empty
+     */
+    @Override
+    public String getEarliestDatestamp() throws IOException {
+        ElasticsearchClient client = getElasticsearchClient();
+        SearchRequest searchRequest = new SearchRequest.Builder()
+                .index(ITEMS_ALIAS_INDEX_NAME)
+                .sort(SortOptions.of(s -> s.field(f -> f.field("datestamp"))))
+                .size(1)
+                .source(src -> src.fetch(false))
+                .build();
+        try {
+            List<Hit<Void>> hits = client.search(searchRequest, Void.class).hits().hits();
+            if (hits.isEmpty() || hits.getFirst().sort().isEmpty() || hits.getFirst().sort().getFirst().isNull()) {
+                return null;
+            }
+            return Configuration.getDateformat().format(new Date(toMillis(hits.getFirst().sort().getFirst())));
+        } catch (IOException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IOException(e);
+        }
     }
 
     /**

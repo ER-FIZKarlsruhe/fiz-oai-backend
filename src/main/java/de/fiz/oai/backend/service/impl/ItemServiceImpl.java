@@ -38,6 +38,11 @@ import javax.xml.xpath.XPathExpressionException;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.lang3.StringUtils;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.time.format.ResolverStyle;
+import jakarta.ws.rs.BadRequestException;
 import jakarta.inject.Singleton;
 import org.jvnet.hk2.annotations.Service;
 import org.slf4j.Logger;
@@ -174,8 +179,7 @@ public class ItemServiceImpl implements ItemService {
         // validate(ingestFormat.getSchemaLocation(), new
         // String(item.getContent().getContent(), "UTF-8"));
 
-        // Overwrite datestamp!
-        item.setDatestamp(StringUtils.isNotEmpty(item.getDatestamp()) ? item.getDatestamp() : Configuration.getDateformat().format(new Date()));
+        item.setDatestamp(datestampForWrite(item));
 
         // Create Item
         Item newItem = daoItem.create(item);
@@ -211,8 +215,7 @@ public class ItemServiceImpl implements ItemService {
         //Delete old content
         deleteAllContent(oldItem);
 
-        // Overwrite datestamp!
-        item.setDatestamp(StringUtils.isNotEmpty(item.getDatestamp()) ? item.getDatestamp() : Configuration.getDateformat().format(new Date()));
+        item.setDatestamp(datestampForWrite(item));
 
         Item updateItem = daoItem.create(item);
         daoContent.create(item.getContent());
@@ -234,7 +237,14 @@ public class ItemServiceImpl implements ItemService {
             throw new WebApplicationException(Status.NOT_FOUND);
         }
 
+        // Tags decide the set membership, which is part of the record header. Changed tags are
+        // a change of the record and need a new datestamp; unchanged tags must not cause a
+        // re-harvest.
+        boolean tagsChanged = !asSet(item.getTags()).equals(asSet(tags));
         item.setTags(tags);
+        if (tagsChanged) {
+            item.setDatestamp(Configuration.getDateformat().format(new Date()));
+        }
         Item updateItem = daoItem.create(item);
 
         addFormatsAndSets(updateItem);
@@ -288,8 +298,7 @@ public class ItemServiceImpl implements ItemService {
             throw new NotFoundException("Item with id " + identifier + " was not found");
         }
 
-    DeletedRecordType deletedRecord = DeletedRecordType.get(
-            Configuration.getInstance().getProperty("deletedRecord", DeletedRecordType.PERSISTENT.getTypeString()));
+    DeletedRecordType deletedRecord = effectiveDeletedRecord();
     if (DeletedRecordType.NO.equals(deletedRecord)) {
         //Delete completely
         searchService.deleteDocument(itemToDelete);
@@ -331,7 +340,8 @@ public class ItemServiceImpl implements ItemService {
                           if (xPaths.containsKey(pickedContent.getFormat())) {
                               final String xPathToCheck = xPaths.get(pickedContent.getFormat());
                               if (XPathHelper.isTextValueMatching(pickedContent.getContent(), xPathToCheck)) {
-                                  itemSets.add(pickedSet.getName());
+                                  // the spec identifies the set (setSpec), not its display name
+                                  itemSets.add(pickedSet.getSpec());
                               }
                           }
                       }
@@ -403,6 +413,64 @@ public class ItemServiceImpl implements ItemService {
         } catch (SAXException e) {
             throw new FormatValidationException(e.getMessage(), e);
         }
+    }
+
+    /**
+     * How this backend treats deleted items: the property deletedRecord, persistent if it is
+     * missing. An unknown value also means persistent, because delete() then keeps the item
+     * with its delete flag. The same value is reported on /info/repository, so what the
+     * provider announces is what delete() does.
+     */
+    public static DeletedRecordType effectiveDeletedRecord() {
+        String configured = Configuration.getInstance().getProperty("deletedRecord",
+                DeletedRecordType.PERSISTENT.getTypeString());
+        DeletedRecordType deletedRecord = DeletedRecordType.get(configured == null ? null : configured.trim());
+        if (deletedRecord == null) {
+            LOGGER.warn("Unknown value of the property deletedRecord: {}. Using {}.", configured,
+                    DeletedRecordType.PERSISTENT.getTypeString());
+            return DeletedRecordType.PERSISTENT;
+        }
+        return deletedRecord;
+    }
+
+    /** Property that lets a client set the datestamp of an item itself. Default: false. */
+    public static final String ACCEPT_CLIENT_DATESTAMP_PROPERTY = "item.acceptClientDatestamp";
+
+    /**
+     * The datestamp of an item that is created or updated now.
+     * <p>
+     * By default it is the time of the write, whatever the client sends (OAI-PMH 2.7.1): a
+     * harvester asks for everything changed since its last visit, and an item written now with
+     * an older datestamp would be missed for good.
+     * <p>
+     * With item.acceptClientDatestamp=true the datestamp of the client is kept, so that an
+     * import can carry over the datestamps of another repository. An item without a datestamp
+     * still gets the time of the write.
+     *
+     * @throws BadRequestException if the client's datestamp is accepted but not a UTC date in
+     *                             the form yyyy-MM-dd'T'HH:mm:ss'Z'
+     */
+    private static String datestampForWrite(Item item) {
+        boolean acceptClientDatestamp = Boolean.parseBoolean(
+                StringUtils.trim(Configuration.getInstance().getProperty(ACCEPT_CLIENT_DATESTAMP_PROPERTY, "false")));
+        if (!acceptClientDatestamp || StringUtils.isBlank(item.getDatestamp())) {
+            return Configuration.getDateformat().format(new Date());
+        }
+        String datestamp = item.getDatestamp().trim();
+        try {
+            // strict: the search index and the provider accept only this form
+            LocalDateTime.parse(datestamp, CLIENT_DATESTAMP_FORMAT);
+        } catch (DateTimeParseException e) {
+            throw new BadRequestException("Invalid datestamp, expected yyyy-MM-dd'T'HH:mm:ss'Z': " + datestamp);
+        }
+        return datestamp;
+    }
+
+    private static final DateTimeFormatter CLIENT_DATESTAMP_FORMAT = DateTimeFormatter
+            .ofPattern("uuuu-MM-dd'T'HH:mm:ss'Z'").withResolverStyle(ResolverStyle.STRICT);
+
+    private static Set<String> asSet(List<String> values) {
+        return values == null ? new HashSet<>() : new HashSet<>(values);
     }
 
     private void createCrosswalks(Item item, Set<String> itemFormats) throws IOException {
