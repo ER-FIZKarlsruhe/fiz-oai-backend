@@ -100,8 +100,16 @@ public class ContentFormatCheckerTest {
     }
 
     @Test
-    public void theDefaultModeWarnsAndStores() {
-        assertEquals(ContentFormatChecker.Mode.WARN, ContentFormatChecker.getMode());
+    public void theCheckIsOffByDefault() {
+        assertEquals(ContentFormatChecker.Mode.OFF, ContentFormatChecker.getMode());
+
+        assertDoesNotThrow(() -> ContentFormatChecker.checkClientContent(content("<wrong/>"), oaiDcFormat()));
+        assertTrue(ContentFormatChecker.acceptCrosswalkContent(content("<wrong/>"), oaiDcFormat(), "walk"));
+    }
+
+    @Test
+    public void theModeWarnStoresAContentThatDoesNotMatch() {
+        Configuration.getInstance().setProperty(ContentFormatChecker.MODE_PROPERTY, "warn");
 
         assertDoesNotThrow(() -> ContentFormatChecker.checkClientContent(content("<wrong/>"), oaiDcFormat()));
         assertTrue(ContentFormatChecker.acceptCrosswalkContent(content("<wrong/>"), oaiDcFormat(), "walk"));
@@ -124,18 +132,36 @@ public class ContentFormatCheckerTest {
     }
 
     @Test
-    public void theModeOffChecksNothing() {
+    public void theModeOffDoesNotCompareWithTheFormat() {
         Configuration.getInstance().setProperty(ContentFormatChecker.MODE_PROPERTY, "OFF");
 
-        assertDoesNotThrow(() -> ContentFormatChecker.checkClientContent(content("no xml"), oaiDcFormat()));
-        assertTrue(ContentFormatChecker.acceptCrosswalkContent(content("no xml"), oaiDcFormat(), "walk"));
+        assertDoesNotThrow(() -> ContentFormatChecker.checkClientContent(content("<wrong/>"), oaiDcFormat()));
+        assertTrue(ContentFormatChecker.acceptCrosswalkContent(content("<wrong/>"), oaiDcFormat(), "walk"));
     }
 
     @Test
-    public void anUnknownModeIsWarn() {
+    public void aCrosswalkResultThatIsNotWellFormedIsRefusedInEveryMode() {
+        for (String mode : new String[] { null, "off", "warn", "reject" }) {
+            if (mode == null) {
+                Configuration.getInstance().getProperties().remove(ContentFormatChecker.MODE_PROPERTY);
+            } else {
+                Configuration.getInstance().setProperty(ContentFormatChecker.MODE_PROPERTY, mode);
+            }
+            for (String xml : new String[] { "no xml", "<a><b></a>", "<a/><b/>", "", "  ", null }) {
+                assertFalse(ContentFormatChecker.acceptCrosswalkContent(content(xml), oaiDcFormat(), "walk"),
+                        "mode " + mode + ", content " + xml);
+                // also when the target format is not defined
+                assertFalse(ContentFormatChecker.acceptCrosswalkContent(content(xml), null, "walk"),
+                        "mode " + mode + ", content " + xml);
+            }
+        }
+    }
+
+    @Test
+    public void anUnknownModeIsOff() {
         Configuration.getInstance().setProperty(ContentFormatChecker.MODE_PROPERTY, "strict");
 
-        assertEquals(ContentFormatChecker.Mode.WARN, ContentFormatChecker.getMode());
+        assertEquals(ContentFormatChecker.Mode.OFF, ContentFormatChecker.getMode());
     }
 
     private static String oaiDc(String namespace, String schemaLocation) {

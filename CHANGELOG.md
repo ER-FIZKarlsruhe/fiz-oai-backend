@@ -8,10 +8,11 @@ Changes for OAI-PMH 2.0 conformance (phases 2 and 3 of the conformance report, f
 
 ### Upgrade notes
 
-* Every content is compared with its format when it is written: the root element must have the format's `schemaNamespace`, and its `xsi:schemaLocation` must contain the pair `schemaNamespace schemaLocation`. This applies to the content a client sends and to the result of every crosswalk. The property `content.formatCheck` decides what happens otherwise:
-  * `warn` (default): the content is stored and the log names the problem. Nothing changes for clients. Look for "does not match the format" in the log after the upgrade.
-  * `reject`: a client's content is answered with 400, and the result of a crosswalk is not stored, so the item does not get that format. Switch to it once the log is clean; only then is every delivered record conformant.
-  * `off`: no check.
+* The result of a crosswalk is stored only if it is well-formed XML without a DOCTYPE, as was already required of the content a client sends. Otherwise the log names the crosswalk and the item ("It is not stored."), and the item does not get that format. This cannot be switched off.
+* A content can be compared with its format when it is written: the root element must have the format's `schemaNamespace`, and its `xsi:schemaLocation` must contain the pair `schemaNamespace schemaLocation`. This applies to the content a client sends and to the result of every crosswalk. The check is opt-in through the new property `content.formatCheck`:
+  * `off` (default): no check of namespace and schema location. Nothing changes after the upgrade.
+  * `warn`: the content is stored and the log names the problem. Nothing changes for clients. Look for "does not match the format" in the log.
+  * `reject`: a client's content is answered with 400, and the result of a crosswalk is not stored, so the item does not get that format. Switch to it once the log is clean in mode `warn`; only then is every delivered record conformant (OAI-PMH 3.4).
 * The oai-provider 1.8 is ready only if the format `oai_dc` has the namespace `http://www.openarchives.org/OAI/2.0/oai_dc/` and the schema `http://www.openarchives.org/OAI/2.0/oai_dc.xsd`. Check `GET /format/oai_dc` before the upgrade.
 * The datestamp of an item is the time of the write. `POST /item` and `PUT /item/{identifier}` ignore a `datestamp` in the item JSON by default. A client that has to set its own datestamps, for example to keep them during a migration, needs the new property `item.acceptClientDatestamp=true`. The datestamp must then have the form `yyyy-MM-dd'T'HH:mm:ss'Z'` (UTC, seconds); anything else is answered with 400. Switch the property off again after the import: an item written with a datestamp in the past is missed by every harvester that has already harvested beyond that date.
 * The `searchMark` of `GET /item` is an opaque value that only this backend can produce. Pass it on unchanged. A `searchMark` from an earlier version (the identifier of the last item) is answered with 400, so a harvest that is running during the upgrade has to start again.

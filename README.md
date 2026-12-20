@@ -84,14 +84,18 @@ set.pagination.size=200
     Identify response, together with the earliest datestamp of all items.
 
 - **Content check**:
-  - `content.formatCheck`: What happens with a content that does not match its format. OAI-PMH
-    requires the root element of a record's metadata to have the namespace of its format and an
-    `xsi:schemaLocation` that contains `schemaNamespace schemaLocation` of the format. The
-    backend checks this for content sent by a client and for the result of every crosswalk.
-    - `warn` (default): The content is stored, the log names the problem.
+  - Every content must be well-formed XML without a DOCTYPE. This is always checked and cannot
+    be switched off: a client's content is answered with 400, and the result of a crosswalk is
+    not stored, so the item does not get that format.
+  - `content.formatCheck`: An optional check of a content against its format. OAI-PMH requires
+    the root element of a record's metadata to have the namespace of its format and an
+    `xsi:schemaLocation` that contains `schemaNamespace schemaLocation` of the format. If
+    switched on, the backend checks this for content sent by a client and for the result of
+    every crosswalk.
+    - `off` (default): No check of namespace and schema location.
+    - `warn`: The content is stored, the log names the problem.
     - `reject`: A client's content is answered with 400; the result of a crosswalk is not
-      stored. Use it once the log shows no warnings.
-    - `off`: No check.
+      stored. Use it once the log shows no warnings in mode `warn`.
 
 - **Datestamps**:
   - `item.acceptClientDatestamp`: Whether `POST /item` and `PUT /item/{identifier}` keep the

@@ -41,13 +41,17 @@ import jakarta.ws.rs.BadRequestException;
  * The oai-provider delivers a content as it is stored, so this is the place to check it: when
  * a client sends it, and when a crosswalk has produced it.
  * <p>
- * The property {@value #MODE_PROPERTY} decides what happens with a content that does not match:
+ * The check is opt-in. The property {@value #MODE_PROPERTY} decides what happens with a content
+ * that does not match:
  * <ul>
- * <li>{@code warn} (default): it is stored, and the log names the problem.</li>
+ * <li>{@code off} (default): namespace and schema location are not checked.</li>
+ * <li>{@code warn}: it is stored, and the log names the problem.</li>
  * <li>{@code reject}: a content of a client is answered with 400, the result of a crosswalk is
  * not stored.</li>
- * <li>{@code off}: nothing is checked.</li>
  * </ul>
+ * Independent of the property, a content must be well-formed XML: the services refuse such a
+ * content of a client with {@link InputValidator#requireWellFormedXml}, and
+ * {@link #acceptCrosswalkContent} refuses such a result of a crosswalk.
  */
 public final class ContentFormatChecker {
 
@@ -73,9 +77,9 @@ public final class ContentFormatChecker {
         return factory;
     }
 
-    /** The configured mode; warn if the property is missing or holds an unknown value. */
+    /** The configured mode; off if the property is missing or holds an unknown value. */
     public static Mode getMode() {
-        String configured = Configuration.getInstance().getProperty(MODE_PROPERTY, "warn");
+        String configured = Configuration.getInstance().getProperty(MODE_PROPERTY, "off");
         if (configured != null) {
             for (Mode mode : Mode.values()) {
                 if (mode.name().equalsIgnoreCase(configured.trim())) {
@@ -83,12 +87,13 @@ public final class ContentFormatChecker {
                 }
             }
         }
-        LOGGER.warn("Unknown value of the property {}: {}. Using warn.", MODE_PROPERTY, configured);
-        return Mode.WARN;
+        LOGGER.warn("Unknown value of the property {}: {}. Using off.", MODE_PROPERTY, configured);
+        return Mode.OFF;
     }
 
     /**
-     * Check a content that a client sent.
+     * Check a content that a client sent against its format. That it is well-formed XML is
+     * checked before, by the services, in every mode.
      *
      * @throws BadRequestException in mode reject, if the content does not match its format
      */
@@ -109,12 +114,21 @@ public final class ContentFormatChecker {
     }
 
     /**
-     * Check a content that a crosswalk produced.
+     * Check a content that a crosswalk produced. In every mode it must be well-formed XML; in the
+     * modes warn and reject it is also compared with its format.
      *
      * @param format the target format of the crosswalk, or null if it is not defined
-     * @return false if the content must not be stored (mode reject and it does not match)
+     * @return false if the content must not be stored (it is not well-formed XML, or mode reject
+     *         and it does not match)
      */
     public static boolean acceptCrosswalkContent(Content content, Format format, String crosswalkName) {
+        try {
+            InputValidator.requireWellFormedXml(content.getContent(), "The result");
+        } catch (BadRequestException e) {
+            LOGGER.error("Result of the crosswalk {} for item {}, format {}: {} It is not stored.", crosswalkName,
+                    content.getIdentifier(), content.getFormat(), e.getMessage());
+            return false;
+        }
         Mode mode = getMode();
         if (mode == Mode.OFF) {
             return true;
