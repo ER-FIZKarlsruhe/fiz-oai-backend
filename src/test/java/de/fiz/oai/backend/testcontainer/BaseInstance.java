@@ -194,7 +194,7 @@ public abstract class BaseInstance extends TestContainerManager {
             url += "&searchMark=" + searchMark;
         }
 
-        if (StringUtils.isNotBlank(searchMark)) {
+        if (StringUtils.isNotBlank(set)) {
             url += "&set=" + set;
         }
 
