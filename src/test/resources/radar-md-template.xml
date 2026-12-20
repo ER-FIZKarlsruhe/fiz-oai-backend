@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<ns2:radarDataset xmlns="http://radar-service.eu/schemas/descriptive/radar/v09/radar-elements" xmlns:ns2="http://radar-service.eu/schemas/descriptive/radar/v09/radar-dataset">
+<ns2:radarDataset xmlns="http://radar-service.eu/schemas/descriptive/radar/v09/radar-elements" xmlns:ns2="http://radar-service.eu/schemas/descriptive/radar/v09/radar-dataset" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://radar-service.eu/schemas/descriptive/radar/v09/radar-dataset https://radar-service.eu/schemas/descriptive/radar/v09/radar-dataset/">
     <identifier identifierType="DOI">@@doi@@</identifier>
     <alternateIdentifiers>
         <alternateIdentifier alternateIdentifierType="1234567489777">Interne Nummer</alternateIdentifier>

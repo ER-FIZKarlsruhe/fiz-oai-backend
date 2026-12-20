@@ -44,7 +44,7 @@ limitations under the License.
     <oai_dc:dc xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
                xmlns:oai_dc="http://www.openarchives.org/OAI/2.0/oai_dc/"
                xmlns:dc="http://purl.org/dc/elements/1.1/"
-               xsi:schemaLocation="http://www.openarchives.org/OAI/2.0/oai_dc/ https://www.openarchives.org/OAI/2.0/oai_dc.xsd">
+               xsi:schemaLocation="http://www.openarchives.org/OAI/2.0/oai_dc/ http://www.openarchives.org/OAI/2.0/oai_dc.xsd">
       <xsl:for-each select="*[local-name()='radarDataset']/*[local-name()='identifier']">
         <xsl:choose>
           <xsl:when test="@identifierType = 'DOI'">

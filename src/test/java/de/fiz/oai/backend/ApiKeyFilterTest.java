@@ -146,6 +146,18 @@ public class ApiKeyFilterTest {
       assertEquals(200, get("info/version", READ_API_KEY));
     }
 
+    /** The oai-provider has the read key and needs /info/repository for its Identify response. */
+    @Test
+    void readApiKeyCanReadTheRepositoryInfo() {
+      // 404: past the filter, the dummy resource has no such path
+      assertEquals(404, get("info/repository", READ_API_KEY));
+      assertEquals(401, get("info/repository", null));
+      // other paths below it stay with the full key
+      assertEquals(403, get("info/repository/x", READ_API_KEY));
+      assertEquals(403, target("info/repository").request().header(ApiKeyFilter.HEADER, READ_API_KEY)
+          .post(Entity.text("x")).getStatus());
+    }
+
     @Test
     void writesToTheHealthCheckPathStillNeedAKey() {
       assertEquals(401, target("info/version").request().post(Entity.text("x")).getStatus());

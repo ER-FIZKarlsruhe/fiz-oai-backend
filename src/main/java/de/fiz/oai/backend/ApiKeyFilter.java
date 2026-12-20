@@ -151,10 +151,18 @@ public class ApiKeyFilter implements ContainerRequestFilter {
   }
 
   /** Constant-time comparison, so response timing does not reveal how much of a key matched. */
-  /** /info/configuration and /info/pool describe the installation; only the full key may read them. */
+  /**
+   * /info/configuration and /info/pool describe the installation; only the full key may read
+   * them, and so it is for every other path below /info that is not named here.
+   * /info/repository is what the oai-provider announces in its Identify response, so the read
+   * key may read it.
+   */
   private static boolean isAdminInfo(String path) {
     String normalized = path.startsWith("/") ? path.substring(1) : path;
-    return normalized.equals("info") || (normalized.startsWith("info/") && !normalized.equals("info/version"));
+    if (normalized.equals("info/version") || normalized.equals("info/repository")) {
+      return false;
+    }
+    return normalized.equals("info") || normalized.startsWith("info/");
   }
 
   private static boolean matches(byte[] expected, byte[] presented) {

@@ -203,10 +203,10 @@ public class SetIT extends BaseInstance {
 
         createFormatIfNotExisting("radar",
                 "https://radar-service.eu/schemas/descriptive/radar/v09/radar-dataset/",
-                "http://radar-service.eu/schemas/descriptive/radar/v09/radar-dataset/");
+                "http://radar-service.eu/schemas/descriptive/radar/v09/radar-dataset");
 
         createFormatIfNotExisting("datacite",
-                "https://schema.datacite.org/meta/kernel-4.0/metadata.xsd",
+                "https://schema.datacite.org/meta/kernel-4.4/metadata.xsd",
                 "http://datacite.org/schema/kernel-4");
 
         createCrosswalkIfNotExisting("Radar2datacite",
