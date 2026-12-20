@@ -51,8 +51,6 @@ elasticsearch.reindexAllStopOnException=false
 # When a written item becomes visible to searches: true (default), wait_for, false
 #elasticsearch.refreshOnWrite=true
 
-class.impl.search=de.fiz.oai.backend.service.impl.EsSearchServiceImpl
-
 # Decide if deleted records persist in the database.
 # Possible values: persistent, transient, no
 # See https://www.openarchives.org/OAI/openarchivesprotocol.html#DeletedRecords

@@ -38,28 +38,15 @@ import de.fiz.oai.backend.service.SetService;
 import de.fiz.oai.backend.service.TransformerService;
 import de.fiz.oai.backend.service.impl.ContentServiceImpl;
 import de.fiz.oai.backend.service.impl.CrosswalkServiceImpl;
+import de.fiz.oai.backend.service.impl.EsSearchServiceImpl;
 import de.fiz.oai.backend.service.impl.FormatServiceImpl;
 import de.fiz.oai.backend.service.impl.ItemServiceImpl;
 import de.fiz.oai.backend.service.impl.SetServiceImpl;
-import de.fiz.oai.backend.utils.Configuration;
 import de.fiz.oai.backend.service.impl.TransformerServiceImpl;
 
 public class FizOAIBackendBinder extends AbstractBinder {
-    @SuppressWarnings("unchecked")
     @Override
     protected void configure() {
-        Configuration config = Configuration.getInstance();
-        Class<SearchService> searchImpl;
-        try {
-            searchImpl =
-                (Class<SearchService>) Class
-                    .forName(
-                        config.getProperty("class.impl.search", "de.fiz.oai.backend.service.impl.EsSearchServiceImpl"));
-        }
-        catch (ClassNotFoundException e) {
-            throw new RuntimeException(e.getMessage(), e);
-        }
-
         bind(CassandraDAOContent.class).to(DAOContent.class).in(Singleton.class);
         bind(CassandraDAOCrosswalk.class).to(DAOCrosswalk.class).in(Singleton.class);
         bind(CassandraDAOFormat.class).to(DAOFormat.class).in(Singleton.class);
@@ -70,7 +57,7 @@ public class FizOAIBackendBinder extends AbstractBinder {
         bind(CrosswalkServiceImpl.class).to(CrosswalkService.class).in(Singleton.class);
         bind(FormatServiceImpl.class).to(FormatService.class).in(Singleton.class);
         bind(ItemServiceImpl.class).to(ItemService.class).in(Singleton.class);
-        bind(searchImpl).to(SearchService.class).in(Singleton.class);
+        bind(EsSearchServiceImpl.class).to(SearchService.class).in(Singleton.class);
         bind(SetServiceImpl.class).to(SetService.class).in(Singleton.class);
         bind(TransformerServiceImpl.class).to(TransformerService.class).in(Singleton.class);
     }
