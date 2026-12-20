@@ -134,7 +134,15 @@ public class ContentServiceImpl implements ContentService {
 
   @Override
   public void delete(String identifier, String format) throws IOException {
+    boolean existed = daoContent.read(identifier, format) != null;
     daoContent.delete(identifier, format);
+
+    // The record no longer has this format. That is a change of the record (OAI-PMH 2.7.1):
+    // the item gets a new datestamp, and the search index must stop listing the format,
+    // or harvesters would be offered a record that cannot be delivered.
+    if (existed) {
+      itemService.touch(identifier);
+    }
   }
 
 }

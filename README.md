@@ -48,6 +48,8 @@ elasticsearch.host=elasticsearch-oai
 elasticsearch.port=9200
 # Decide if complete reindexing-process should stop when indexing one single Item fails.
 elasticsearch.reindexAllStopOnException=false
+# When a written item becomes visible to searches: true (default), wait_for, false
+#elasticsearch.refreshOnWrite=true
 
 class.impl.search=de.fiz.oai.backend.service.impl.EsSearchServiceImpl
 
@@ -73,6 +75,13 @@ set.pagination.size=200
 - **Elasticsearch Settings**:
   - `elasticsearch.host`: Hostname or IP address of the Elasticsearch instance.
   - `elasticsearch.port`: Port on which Elasticsearch is running.
+  - `elasticsearch.refreshOnWrite`: When an item that was written becomes visible to searches.
+    A harvester must not miss a record because it has a datestamp but cannot be found yet.
+    - `true` (default): the write refreshes the index and returns when the item can be found.
+    - `wait_for`: the write waits for the regular refresh of Elasticsearch, about a second.
+      Less load on Elasticsearch, slower writes.
+    - `false`: the write does not wait; the item appears up to a second later. Only for a mass
+      import into a repository that is not harvested meanwhile.
 
 - **Deleted Records Management**:
   - `deletedRecord`: Defines how deleted records are managed in the database. Options are:
@@ -123,7 +132,7 @@ HTTP
 
 POST http://localhost:8080/oai-backend/reindex/start
 
-⚠️ Performance Impact: For large repositories, reindexing can take several hours. The system builds a completely new index in the background. The existing index remains active and continues to serve OAI-PMH requests while the rebuild is in progress.
+⚠️ Performance Impact: For large repositories, reindexing can take several hours. The system builds a completely new index in the background. The existing index remains active and continues to serve OAI-PMH requests while the rebuild is in progress. Items may be written during the rebuild: every write is repeated on the new index. `GET /reindex/status` shows how many items could not be indexed ("Failed elements"); they keep the document they had, and the log names them.
 
 
 ## Running the Application

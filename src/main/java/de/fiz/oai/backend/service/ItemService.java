@@ -59,6 +59,17 @@ public interface ItemService {
    */
   Item update(Item item) throws IOException;
 
+  /**
+   * The record of an item has changed in a way that is not a write of the item itself, for
+   * example one of its contents was removed: give the item the datestamp of now, determine
+   * its formats and sets again and update the search index. The datestamp of a deleted item
+   * is kept, because it is the time of the deletion.
+   *
+   * @param identifier the identifier of the item
+   * @return the item, or null if there is no such item
+   */
+  Item touch(String identifier) throws IOException;
+
 
   /**
    * Updates an existing Item-Metadata.

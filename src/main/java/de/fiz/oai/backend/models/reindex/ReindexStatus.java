@@ -16,6 +16,17 @@ public class ReindexStatus {
 
   private long indexedCount;
 
+  /** Items that could not be indexed in this run. */
+  private long failedCount;
+
+  public long getFailedCount() {
+    return failedCount;
+  }
+
+  public void setFailedCount(long failedCount) {
+    this.failedCount = failedCount;
+  }
+
   private String startTime;
 
   private String endTime;

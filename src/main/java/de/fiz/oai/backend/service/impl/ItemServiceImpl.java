@@ -185,10 +185,9 @@ public class ItemServiceImpl implements ItemService {
         // Namespace and schema location must be the ones of the format (OAI-PMH 3.4)
         ContentFormatChecker.checkClientContent(item.getContent(), ingestFormat);
 
+        // Checked here, before anything is written; the datestamp itself is set in publish()
+        final boolean clientDatestamp = hasClientDatestamp(item);
         item.setDatestamp(datestampForWrite(item));
-
-        // Create Item
-        Item newItem = daoItem.create(item);
 
         // Create Content
         daoContent.create(item.getContent());
@@ -198,10 +197,8 @@ public class ItemServiceImpl implements ItemService {
         // Create Crosswalk content
         createCrosswalks(item, itemFormats);
 
-        addFormatsAndSets(newItem);
-        searchService.createDocument(newItem);
-
-        return newItem;
+        // Create Item, and make it searchable
+        return publish(item, true, !clientDatestamp);
     }
 
     @Override
@@ -223,21 +220,77 @@ public class ItemServiceImpl implements ItemService {
         // Checked before the old content is deleted.
         ContentFormatChecker.checkClientContent(item.getContent(), ingestFormat);
 
+        // Checked here, before anything is written; the datestamp itself is set in publish()
+        final boolean clientDatestamp = hasClientDatestamp(item);
+        item.setDatestamp(datestampForWrite(item));
+
         //Delete old content
         deleteAllContent(oldItem);
 
-        item.setDatestamp(datestampForWrite(item));
-
-        Item updateItem = daoItem.create(item);
         daoContent.create(item.getContent());
 
         Set<String> itemFormats = Stream.of(item.getIngestFormat()).collect(Collectors.toCollection(HashSet::new));
         createCrosswalks(item, itemFormats);
 
-        addFormatsAndSets(updateItem);
-        searchService.updateDocument(updateItem);
+        return publish(item, false, !clientDatestamp);
+    }
 
-        return updateItem;
+    /**
+     * Store an item whose record has changed and make it searchable: the last step of every
+     * write that a harvester has to notice.
+     * <p>
+     * A harvester asks for everything changed since its last visit, and continues from the time
+     * of that visit. A record must therefore not get a datestamp that lies before the moment it
+     * can be found: a harvest in between does not see it, and the next one starts behind its
+     * datestamp (OAI-PMH 2.7.1). So the datestamp is taken here, after the contents and
+     * crosswalks are written, and directly before the index is updated. The index write returns
+     * when the document is searchable (elasticsearch.refreshOnWrite). If the clock has moved on
+     * to another second by then, the item gets that later datestamp, until datestamp and
+     * visibility fall into the same second.
+     *
+     * @param newDocument whether the search index has no document for the item yet
+     * @param stamp       whether the item gets the time of the write as its datestamp; false
+     *                    keeps the datestamp it has (a client's datestamp, or a tombstone's)
+     */
+    private Item publish(Item item, boolean newDocument, boolean stamp) throws IOException {
+        if (stamp) {
+            item.setDatestamp(Configuration.getDateformat().format(new Date()));
+        }
+        daoItem.create(item);
+        Item stored = item;
+        addFormatsAndSets(stored);
+        if (newDocument) {
+            searchService.createDocument(stored);
+        } else {
+            searchService.updateDocument(stored);
+        }
+
+        for (int attempt = 0; stamp && attempt < MAX_RESTAMPS; attempt++) {
+            String now = Configuration.getDateformat().format(new Date());
+            if (now.equals(stored.getDatestamp())) {
+                break;
+            }
+            LOGGER.debug("Item {} became searchable at {}, after its datestamp {}; using the later one",
+                    stored.getIdentifier(), now, stored.getDatestamp());
+            stored.setDatestamp(now);
+            daoItem.create(stored);
+            searchService.updateDocument(stored);
+        }
+        return stored;
+    }
+
+    /** How often publish() moves a datestamp forward; a write that is slower than a second each time stops here. */
+    private static final int MAX_RESTAMPS = 3;
+
+    @Override
+    public Item touch(String identifier) throws IOException {
+        Item item = daoItem.read(identifier);
+        if (item == null) {
+            return null;
+        }
+        // The datestamp of a deleted record is the time of its deletion (OAI-PMH 2.5.1)
+        boolean deleted = Boolean.TRUE.equals(item.isDeleteFlag());
+        return publish(item, false, !deleted);
     }
 
     /** Rejects values that would make the provider's OAI-PMH responses malformed. */
@@ -261,15 +314,8 @@ public class ItemServiceImpl implements ItemService {
         // re-harvest.
         boolean tagsChanged = !asSet(item.getTags()).equals(asSet(tags));
         item.setTags(tags);
-        if (tagsChanged) {
-            item.setDatestamp(Configuration.getDateformat().format(new Date()));
-        }
-        Item updateItem = daoItem.create(item);
 
-        addFormatsAndSets(updateItem);
-        searchService.updateDocument(updateItem);
-
-        return updateItem;
+        return publish(item, false, tagsChanged);
     }
 
     @Override
@@ -327,10 +373,7 @@ public class ItemServiceImpl implements ItemService {
     else {
         //Set delete-flag
         itemToDelete.setDeleteFlag(true);
-        itemToDelete.setDatestamp(Configuration.getDateformat().format(new Date()));
-        daoItem.create(itemToDelete);
-        addFormatsAndSets(itemToDelete);
-        searchService.updateDocument(itemToDelete);
+        publish(itemToDelete, false, true);
     }
   }
   
@@ -469,6 +512,13 @@ public class ItemServiceImpl implements ItemService {
      * @throws BadRequestException if the client's datestamp is accepted but not a UTC date in
      *                             the form yyyy-MM-dd'T'HH:mm:ss'Z'
      */
+    /** Whether the item keeps the datestamp its client sent (see {@link #datestampForWrite}). */
+    private static boolean hasClientDatestamp(Item item) {
+        boolean acceptClientDatestamp = Boolean.parseBoolean(
+                StringUtils.trim(Configuration.getInstance().getProperty(ACCEPT_CLIENT_DATESTAMP_PROPERTY, "false")));
+        return acceptClientDatestamp && StringUtils.isNotBlank(item.getDatestamp());
+    }
+
     private static String datestampForWrite(Item item) {
         boolean acceptClientDatestamp = Boolean.parseBoolean(
                 StringUtils.trim(Configuration.getInstance().getProperty(ACCEPT_CLIENT_DATESTAMP_PROPERTY, "false")));

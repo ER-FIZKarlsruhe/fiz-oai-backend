@@ -17,6 +17,7 @@ Changes for OAI-PMH 2.0 conformance (phases 2 and 3 of the conformance report, f
 * The datestamp of an item is the time of the write. `POST /item` and `PUT /item/{identifier}` ignore a `datestamp` in the item JSON by default. A client that has to set its own datestamps, for example to keep them during a migration, needs the new property `item.acceptClientDatestamp=true`. The datestamp must then have the form `yyyy-MM-dd'T'HH:mm:ss'Z'` (UTC, seconds); anything else is answered with 400. Switch the property off again after the import: an item written with a datestamp in the past is missed by every harvester that has already harvested beyond that date.
 * The `searchMark` of `GET /item` is an opaque value that only this backend can produce. Pass it on unchanged. A `searchMark` from an earlier version (the identifier of the last item) is answered with 400, so a harvest that is running during the upgrade has to start again.
 * Items that got into a set through an XPath rule are indexed under the set's name instead of its spec (see Fixed). Rebuild the search index once after the upgrade (`POST /reindex/start`) to correct them.
+* A write of an item returns when the item can be found by a search; before, it could take another second. Each write therefore refreshes the search index, which costs Elasticsearch more during a mass import. The new property `elasticsearch.refreshOnWrite` changes that: `true` (default), `wait_for` (wait for the regular refresh, about a second per write, less load), `false` (as before; only for an import into a repository that is not harvested meanwhile).
 
 ### Added
 
@@ -24,6 +25,10 @@ Changes for OAI-PMH 2.0 conformance (phases 2 and 3 of the conformance report, f
 
 ### Fixed
 
+* An item is not given a datestamp that lies before the moment it can be found. The datestamp is taken after the crosswalks have run, directly before the search index is updated, and the write waits until the index shows the item (see `elasticsearch.refreshOnWrite`). Before, an item had its datestamp up to several seconds before a search returned it; a harvester that came in between never got that record (OAI-PMH 2.7.1).
+* `DELETE /content/{identifier}/{format}` gives the item a new datestamp and updates the search index. Before, the item was still listed for the format it no longer had, with its old datestamp.
+* Rebuilding the search index (`POST /reindex/start`) no longer loses what is written meanwhile. Every write during the run is repeated on the new index. Before, an item created during the run was missing after the switch, and a changed or deleted one was back in its old state, until it was written again.
+* An item that cannot be indexed during a rebuild keeps the document it had, instead of vanishing from the repository. The reindex status shows the number of such items ("Failed elements"); the log names them.
 * Updating a content of an item or in a format that does not exist is answered with 404. Before, a missing item gave 500, and a missing format was not noticed.
 * Paging through `GET /item` no longer depends on the last item of a page. The `searchMark` holds the sort values of that item, so the next page is correct when the item was changed or deleted in the meantime. Before, a changed item could make the search skip or repeat items, and a deleted one (with `deletedRecord=no`) ended the request with 500.
 * An invalid `searchMark` is answered with 400 instead of 500.

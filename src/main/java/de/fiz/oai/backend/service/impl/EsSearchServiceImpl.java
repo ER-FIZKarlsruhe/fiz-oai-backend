@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -45,6 +46,7 @@ import org.slf4j.LoggerFactory;
 
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch._types.FieldValue;
+import co.elastic.clients.elasticsearch._types.Refresh;
 import co.elastic.clients.elasticsearch._types.SortOptions;
 import co.elastic.clients.elasticsearch._types.query_dsl.BoolQuery;
 import co.elastic.clients.elasticsearch._types.query_dsl.Query;
@@ -107,6 +109,50 @@ public class EsSearchServiceImpl implements SearchService {
     private final AtomicBoolean reindexRunning = new AtomicBoolean(false);
 
     /**
+     * The index a running reindex is filling, or null. While it is set, every write to the
+     * alias is repeated on this index, so that the new index does not miss what is written
+     * while it is built (see {@link #mirrorToReindexTarget}).
+     */
+    private volatile String reindexTargetIndex;
+
+    /** Items that were removed from the index while a reindex was running. */
+    private final Set<String> deletedDuringReindex = ConcurrentHashMap.newKeySet();
+
+    /** Property: when a written document becomes visible to searches. Default: true. */
+    public static final String REFRESH_ON_WRITE_PROPERTY = "elasticsearch.refreshOnWrite";
+
+    /**
+     * How a write of a single item is made visible to searches.
+     * <p>
+     * A harvester asks for everything changed since its last visit. A record that carries a
+     * datestamp but cannot be found yet is missed by a harvest in that moment, and the next
+     * harvest starts after its datestamp (OAI-PMH 2.7.1). Therefore the write refreshes the
+     * index by default, and returns when the document can be found.
+     * <ul>
+     * <li>{@code true} (default): refresh at once.</li>
+     * <li>{@code wait_for}: wait for the next regular refresh, about a second. Less load on
+     * Elasticsearch, slower writes.</li>
+     * <li>{@code false}: do not wait, as before 1.8. Only for bulk imports into a repository
+     * that is not harvested meanwhile.</li>
+     * </ul>
+     */
+    static Refresh refreshOnWrite() {
+        String configured = StringUtils.trimToEmpty(
+                Configuration.getInstance().getProperty(REFRESH_ON_WRITE_PROPERTY, "true")).toLowerCase();
+        switch (configured) {
+            case "false":
+                return Refresh.False;
+            case "wait_for":
+                return Refresh.WaitFor;
+            case "true":
+                return Refresh.True;
+            default:
+                LOGGER.warn("Unknown value of the property {}: {}. Using true.", REFRESH_ON_WRITE_PROPERTY, configured);
+                return Refresh.True;
+        }
+    }
+
+    /**
      * Reads documents from the Elasticsearch index for the given collection of items.
      * <p>
      * The documents are returned in the same order as the input items. If a document
@@ -161,16 +207,47 @@ public class EsSearchServiceImpl implements SearchService {
      */
     @Override
     public void createDocument(Item item) throws IOException {
-        indexDocument(item, ITEMS_ALIAS_INDEX_NAME);
+        // Read before the write to the alias: see mirrorToReindexTarget
+        final String reindexTarget = reindexTargetIndex;
+        indexDocument(item, ITEMS_ALIAS_INDEX_NAME, refreshOnWrite());
+        mirrorToReindexTarget(item, reindexTarget);
+        // Created again after it was deleted during this reindex: it stays
+        deletedDuringReindex.remove(item.getIdentifier());
         LOGGER.info("Added item {} to search index.", item.getIdentifier());
     }
 
 
-    private void indexDocument(Item item, String indexName) throws IOException {
+    private void indexDocument(Item item, String indexName, Refresh refresh) throws IOException {
         ElasticsearchClient client = getElasticsearchClient();
         Map<String, Object> itemMap = item.toMap();
 
-        client.index(i -> i.index(indexName).id(item.getIdentifier()).document(itemMap));
+        client.index(i -> i.index(indexName).id(item.getIdentifier()).document(itemMap).refresh(refresh));
+    }
+
+    /**
+     * Repeat a write on the index that a running reindex is filling.
+     * <p>
+     * The reindex reads the items from the database once and switches the alias to the new index
+     * when it is through. Without this, a write during the run reaches only the old index: a
+     * new item is missing after the switch, and a changed or deleted one is there with its old
+     * datestamp, so that harvesters never get the change (OAI-PMH 2.7.1).
+     * <p>
+     * The two writers cannot overwrite each other in the wrong order. The reindex only creates
+     * documents that are not there yet ({@link #bulkIndexDocuments}), and this method writes the
+     * whole document, which is always the newer state: an item is written to the database
+     * before it gets here.
+     * <p>
+     * The caller reads {@link #reindexTargetIndex} before it writes to the alias. If the target
+     * is null then, the reindex starts later and reads the item from the database; if it is set,
+     * the write is repeated here, also when the alias has moved in the meantime.
+     *
+     * @param reindexTarget the value of {@link #reindexTargetIndex} before the write to the alias
+     */
+    private void mirrorToReindexTarget(Item item, String reindexTarget) throws IOException {
+        if (reindexTarget != null) {
+            indexDocument(item, reindexTarget, Refresh.False);
+            LOGGER.debug("Repeated the write of item {} on the reindex target {}", item.getIdentifier(), reindexTarget);
+        }
     }
 
     /**
@@ -183,8 +260,11 @@ public class EsSearchServiceImpl implements SearchService {
     public void updateDocument(Item item) throws IOException {
         ElasticsearchClient client = getElasticsearchClient();
         Map<String, Object> itemMap = item.toMap();
+        final String reindexTarget = reindexTargetIndex;
+        final Refresh refresh = refreshOnWrite();
 
-        client.update(u -> u.index(ITEMS_ALIAS_INDEX_NAME).id(item.getIdentifier()).doc(itemMap), Map.class);
+        client.update(u -> u.index(ITEMS_ALIAS_INDEX_NAME).id(item.getIdentifier()).doc(itemMap).refresh(refresh), Map.class);
+        mirrorToReindexTarget(item, reindexTarget);
         LOGGER.info("Updated item {} in search index.", item.getIdentifier());
     }
 
@@ -198,7 +278,15 @@ public class EsSearchServiceImpl implements SearchService {
     @Override
     public void deleteDocument(Item item) throws IOException {
         ElasticsearchClient client = getElasticsearchClient();
-        client.delete(d -> d.index(ITEMS_ALIAS_INDEX_NAME).id(item.getIdentifier()));
+        final String reindexTarget = reindexTargetIndex;
+        final Refresh refresh = refreshOnWrite();
+        client.delete(d -> d.index(ITEMS_ALIAS_INDEX_NAME).id(item.getIdentifier()).refresh(refresh));
+        if (reindexTarget != null) {
+            // The reindex may have read the item before it was deleted and may still create its
+            // document; the identifiers noted here are removed again before the alias moves.
+            deletedDuringReindex.add(item.getIdentifier());
+            client.delete(d -> d.index(reindexTarget).id(item.getIdentifier()));
+        }
     }
 
 
@@ -568,6 +656,13 @@ public class EsSearchServiceImpl implements SearchService {
                     reindexStatus.setNewIndexName(indexName);
                 }
 
+                // From here on every write is repeated on the new index. This is set before the
+                // items are read: a write that came too early for it is in the database by now.
+                deletedDuringReindex.clear();
+                // Not when the run fills the index the alias points to: the writes reach it anyway
+                if (!getAliasedIndexNames(client).contains(reindexStatus.getNewIndexName())) {
+                    reindexTargetIndex = reindexStatus.getNewIndexName();
+                }
 
                 reindexStatus.setTotalCount(daoItem.getCount());
                 reindexStatus.setItemResultSet(daoItem.getAllItemsResultSet());
@@ -602,6 +697,7 @@ public class EsSearchServiceImpl implements SearchService {
                     // on the shared status object.
                     AtomicLong batchAttemptedCount = new AtomicLong();
                     Collection<Item> itemsToIndex = new ConcurrentLinkedQueue<>();
+                    Collection<String> failedIdentifiers = new ConcurrentLinkedQueue<>();
 
                     bufferListItems.parallelStream().forEach(item -> {
                         if (stop.get()) return;
@@ -615,6 +711,7 @@ public class EsSearchServiceImpl implements SearchService {
                             }
                         } catch (Exception e) {
                             LOGGER.error("Reindex fails for {}", item.getIdentifier(), e);
+                            failedIdentifiers.add(item.getIdentifier());
                             if (reindexAllStopOnException) {
                                 stop.set(true);
                             }
@@ -625,7 +722,16 @@ public class EsSearchServiceImpl implements SearchService {
 
                     // One bulk request for the whole batch instead of one index() call per item.
                     if (!itemsToIndex.isEmpty()) {
-                        bulkIndexDocuments(client, itemsToIndex, reindexStatus.getNewIndexName());
+                        failedIdentifiers.addAll(bulkIndexDocuments(client, itemsToIndex, reindexStatus.getNewIndexName()));
+                    }
+
+                    // An item that could not be indexed anew keeps the document it has, instead
+                    // of vanishing from the repository when the alias moves
+                    if (!failedIdentifiers.isEmpty() && createsNewIndex) {
+                        long kept = copyDocumentsFromAlias(client, failedIdentifiers, reindexStatus.getNewIndexName());
+                        reindexStatus.setFailedCount(reindexStatus.getFailedCount() + failedIdentifiers.size());
+                        LOGGER.error("REINDEX status: {} items failed in this batch, {} of them keep their old document",
+                                failedIdentifiers.size(), kept);
                     }
 
                     reindexStatus.setIndexedCount(reindexStatus.getIndexedCount() + batchAttemptedCount.get());
@@ -635,6 +741,15 @@ public class EsSearchServiceImpl implements SearchService {
 
                 // If in the meanwhile some new object has been inserted, reindex the new Items
                 if (!reindexStatus.isStopSignalReceived()) {
+                    // Items that were deleted during the run: the reindex may have created their
+                    // documents after the deletion
+                    final String targetIndex = reindexStatus.getNewIndexName();
+                    for (String deletedIdentifier : deletedDuringReindex) {
+                        client.delete(d -> d.index(targetIndex).id(deletedIdentifier));
+                    }
+                    // Everything in the new index can be found from the moment the alias moves
+                    client.indices().refresh(r -> r.index(targetIndex));
+
                     // Switch alias from old index to new one in a single atomic request
                     LOGGER.info("REINDEX status: Remove all old aliases of {}", ITEMS_ALIAS_INDEX_NAME);
                     List<String> allIndices = getAllIndexNames(client);
@@ -673,6 +788,8 @@ public class EsSearchServiceImpl implements SearchService {
                     LOGGER.warn("REINDEX status: Count total: {}", reindexStatus.getTotalCount());
                     LOGGER.warn("REINDEX status: Count indexed: {}", reindexStatus.getIndexedCount());
                     LOGGER.warn("REINDEX status: Start time: {}", reindexStatus.getStartTime());
+                    // No more writes into an index that is about to be dropped
+                    reindexTargetIndex = null;
                     if (createsNewIndex) {
                         dropIndex(reindexStatus.getNewIndexName());
                     } else {
@@ -687,6 +804,10 @@ public class EsSearchServiceImpl implements SearchService {
                 LOGGER.error("REINDEX status: Something went wrong while processing the new index {}", reindexStatus.getNewIndexName(), e);
                 return false;
             } finally {
+                // The alias has moved, or the run was stopped: writes go to the alias only again
+                reindexTargetIndex = null;
+                deletedDuringReindex.clear();
+
                 reindexStatus.setEndTime(ZonedDateTime.now(ZoneOffset.UTC).toString());
                 LOGGER.info("REINDEX status: End Time: {}", reindexStatus.getEndTime());
 
@@ -732,6 +853,9 @@ public class EsSearchServiceImpl implements SearchService {
             statusString.append(" out of ");
             statusString.append(reindexStatus.getTotalCount());
             statusString.append(".\n");
+            statusString.append("Failed elements ");
+            statusString.append(reindexStatus.getFailedCount());
+            statusString.append(" (see the log).\n");
 
             double percProgress = 0;
             if (reindexStatus.getIndexedCount() > 0 && reindexStatus.getTotalCount() > 0) {
@@ -822,27 +946,66 @@ public class EsSearchServiceImpl implements SearchService {
      * Indexes multiple items in a single Elasticsearch bulk request instead of one index() call
      * per item. Per-item failures reported by Elasticsearch are logged individually and do not
      * fail the whole batch.
+     * <p>
+     * The documents are created, not overwritten: a document that is already there was written
+     * by {@link #mirrorToReindexTarget} after the reindex read the item, so it is the newer one.
      *
      * @param client the Elasticsearch client to use
      * @param items the items to index
      * @param indexName the index to write into
+     * @return the identifiers of the items that Elasticsearch refused
      * @throws IOException if an error occurs while communicating with Elasticsearch
      */
-    private void bulkIndexDocuments(ElasticsearchClient client, Collection<Item> items, String indexName) throws IOException {
+    private List<String> bulkIndexDocuments(ElasticsearchClient client, Collection<Item> items, String indexName) throws IOException {
         BulkRequest.Builder bulkRequestBuilder = new BulkRequest.Builder();
         for (Item item : items) {
             Map<String, Object> itemMap = item.toMap();
-            bulkRequestBuilder.operations(op -> op.index(idx -> idx.index(indexName).id(item.getIdentifier()).document(itemMap)));
+            bulkRequestBuilder.operations(op -> op.create(c -> c.index(indexName).id(item.getIdentifier()).document(itemMap)));
         }
 
+        List<String> failedIdentifiers = new ArrayList<>();
         BulkResponse bulkResponse = client.bulk(bulkRequestBuilder.build());
         if (bulkResponse.errors()) {
             for (BulkResponseItem itemResponse : bulkResponse.items()) {
-                if (itemResponse.error() != null) {
+                if (itemResponse.error() == null) {
+                    continue;
+                }
+                if (itemResponse.status() == 409) {
+                    LOGGER.debug("Reindex keeps the newer document of {}", itemResponse.id());
+                } else {
                     LOGGER.error("Reindex fails for {}: {}", itemResponse.id(), itemResponse.error().reason());
+                    failedIdentifiers.add(itemResponse.id());
                 }
             }
         }
+        return failedIdentifiers;
+    }
+
+    /**
+     * Copy the documents of the given items from the index behind the alias into another index,
+     * unless that index has them already.
+     *
+     * @return the number of documents found behind the alias
+     */
+    private long copyDocumentsFromAlias(ElasticsearchClient client, Collection<String> identifiers, String indexName)
+            throws IOException {
+        List<String> ids = new ArrayList<>(identifiers);
+        MgetResponse<Map> response = client.mget(m -> m.index(ITEMS_ALIAS_INDEX_NAME).ids(ids), Map.class);
+
+        BulkRequest.Builder bulkRequestBuilder = new BulkRequest.Builder();
+        long found = 0;
+        for (MultiGetResponseItem<Map> itemResponse : response.docs()) {
+            if (itemResponse.isResult() && itemResponse.result().found() && itemResponse.result().source() != null) {
+                final String id = itemResponse.result().id();
+                final Map<?, ?> source = itemResponse.result().source();
+                bulkRequestBuilder.operations(op -> op.create(c -> c.index(indexName).id(id).document(source)));
+                found++;
+            }
+        }
+        if (found > 0) {
+            client.bulk(bulkRequestBuilder.build());
+        }
+        return found;
     }
 
     /**
