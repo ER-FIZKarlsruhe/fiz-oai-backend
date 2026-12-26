@@ -18,6 +18,11 @@ package de.fiz.oai.backend.service.impl;
 import java.io.IOException;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+
+import javax.xml.xpath.XPathExpressionException;
+
+import org.apache.commons.lang3.exception.ExceptionUtils;
 
 import de.fiz.oai.backend.models.ListSetsResult;
 import jakarta.inject.Inject;
@@ -33,6 +38,7 @@ import de.fiz.oai.backend.dao.DAOSet;
 import de.fiz.oai.backend.exceptions.AlreadyExistsException;
 import de.fiz.oai.backend.models.Set;
 import de.fiz.oai.backend.service.SetService;
+import de.fiz.oai.backend.utils.XPathHelper;
 
 @Service
 @Singleton
@@ -52,6 +58,7 @@ public class SetServiceImpl implements SetService {
 
   @Override
   public Set create(Set set) throws IOException {
+    validateXPaths(set);
 
     // Check for existing set
     Set oldSet = read(set.getSpec());
@@ -71,6 +78,7 @@ public class SetServiceImpl implements SetService {
 
   @Override
   public Set update(Set set) throws IOException {
+    validateXPaths(set);
     Set oldSet = daoSet.read(set.getSpec());
 
     // If the *set itself* does not exist → 404
@@ -107,6 +115,28 @@ public class SetServiceImpl implements SetService {
     return result;
   }
 
+
+  /**
+   * The XPath rules of a set are evaluated on the content of every item that is written or
+   * reindexed. A rule that cannot be evaluated would make each of these writes fail, so it is
+   * refused here (400) before the set is stored.
+   */
+  static void validateXPaths(Set set) {
+    if (set == null || set.getxPaths() == null) {
+      return;
+    }
+    for (Map.Entry<String, String> rule : set.getxPaths().entrySet()) {
+      if (rule.getKey() == null || rule.getKey().isBlank()) {
+        throw new BadRequestException("Set xPaths: the format of a rule cannot be empty!");
+      }
+      try {
+        XPathHelper.validate(rule.getValue());
+      } catch (XPathExpressionException e) {
+        throw new BadRequestException("Set xPaths: the XPath for the format " + rule.getKey()
+            + " is not a valid XPath 1.0 expression that selects nodes: " + ExceptionUtils.getRootCauseMessage(e));
+      }
+    }
+  }
 
   /**
    * Validates that all parent setSpecs of the given set exist.

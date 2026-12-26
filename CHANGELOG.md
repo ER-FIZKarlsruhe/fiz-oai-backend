@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.8.1] – 2026-12-26
+
+### Upgrade notes
+
+* `POST /set` and `PUT /set/{setSpec}` answer 400 if an XPath rule of the set (`xPaths`) is not a valid XPath 1.0 expression that selects nodes, or uses a variable. Before, such a set was stored, and every write of an item in that format then failed with 500. Sets that are already stored are not checked: correct a rule that the log reports as failing.
+
+### Fixed
+
+* The read API key can no longer read `/info/configuration` and `/info/pool` by adding matrix parameters to the path (`/info;x=1/configuration`).
+* An XPath rule with a namespace prefix that a content does not declare on its root element does not match that content. Before, the write of the item failed with 500.
+* An XPath rule can use the prefix `xml` (e.g. `@xml:lang`).
+
 ## [1.8.0] – 2026-12-21
 
 Changes for OAI-PMH 2.0 conformance

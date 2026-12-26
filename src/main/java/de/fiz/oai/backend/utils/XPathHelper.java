@@ -18,6 +18,7 @@ package de.fiz.oai.backend.utils;
 import java.io.IOException;
 import java.io.StringReader;
 import java.util.Iterator;
+import java.util.regex.Pattern;
 
 import javax.xml.XMLConstants;
 import javax.xml.namespace.NamespaceContext;
@@ -41,7 +42,67 @@ import org.xml.sax.SAXException;
 public class XPathHelper {
 
   private static Logger LOGGER = LoggerFactory.getLogger(XPathHelper.class);
-    
+
+  /** Stands for the namespace of any prefix while an expression is only checked. */
+  private static final String ANY_NAMESPACE = "urn:fiz-oai-backend:xpath-check";
+
+  /** A string literal of XPath 1.0; it has no escapes. */
+  private static final Pattern STRING_LITERAL = Pattern.compile("'[^']*'|\"[^\"]*\"");
+
+  /**
+   * Check that {@link #isTextValueMatching} can evaluate the expression: it must be valid XPath
+   * 1.0 and select nodes. An expression that fails here would fail for every content it is
+   * applied to, and with it every write of an item in that format.
+   * <p>
+   * The expression is compiled and evaluated once on an empty document, in the same way as
+   * {@link #isTextValueMatching} does it, so it also finds an expression that is valid but has
+   * no node-set as its result (e.g. {@code count(//a)}), an unknown function and a variable.
+   * Every namespace prefix is accepted: which prefixes a content declares is not known here.
+   *
+   * @throws XPathExpressionException if the expression cannot be used
+   */
+  public static void validate(final String xPathStr) throws XPathExpressionException {
+    if (StringUtils.isBlank(xPathStr)) {
+      throw new XPathExpressionException("the expression is empty");
+    }
+    // A variable inside a predicate is only looked up when the predicate is evaluated, which the
+    // empty document below never does. Outside of string literals, '$' can only start a variable.
+    if (STRING_LITERAL.matcher(xPathStr).replaceAll("").contains("$")) {
+      throw new XPathExpressionException("variables are not supported");
+    }
+    try {
+      DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+      factory.setNamespaceAware(true);
+      Document doc = factory.newDocumentBuilder().newDocument();
+      doc.appendChild(doc.createElement("x"));
+
+      XPath xpath = XPathFactory.newInstance().newXPath();
+      xpath.setNamespaceContext(new NamespaceContext() {
+        public String getNamespaceURI(String prefix) {
+          if (XMLConstants.XML_NS_PREFIX.equals(prefix)) {
+            return XMLConstants.XML_NS_URI;
+          }
+          return XMLConstants.DEFAULT_NS_PREFIX.equals(prefix) ? XMLConstants.NULL_NS_URI : ANY_NAMESPACE;
+        }
+
+        public String getPrefix(String namespaceURI) {
+          return null;
+        }
+
+        @SuppressWarnings("rawtypes")
+        public Iterator getPrefixes(String namespaceURI) {
+          return null;
+        }
+      });
+      xpath.compile(xPathStr).evaluate(doc, XPathConstants.NODESET);
+    } catch (ParserConfigurationException e) {
+      throw new IllegalStateException("Cannot check the XPath expression", e);
+    } catch (RuntimeException e) {
+      // the XPath implementation reports some errors of an expression as runtime exceptions
+      throw new XPathExpressionException(e);
+    }
+  }
+
   public static Boolean isTextValueMatching(final String contentStr, final String xPathStr) throws SAXException, XPathExpressionException {
 
     class NamespaceResolver implements NamespaceContext {
@@ -56,9 +117,15 @@ public class XPathHelper {
       public String getNamespaceURI(String prefix) {
         if (prefix.equals(XMLConstants.DEFAULT_NS_PREFIX)) {
           return sourceDocument.lookupNamespaceURI(null);
-        } else {
-          return sourceDocument.lookupNamespaceURI(prefix);
         }
+        if (prefix.equals(XMLConstants.XML_NS_PREFIX)) {
+          // always bound, and never declared in a document
+          return XMLConstants.XML_NS_URI;
+        }
+        String namespace = sourceDocument.lookupNamespaceURI(prefix);
+        // A content that does not declare the prefix has no node in that namespace: the
+        // expression then selects nothing, instead of failing and with it the write of the item.
+        return namespace != null ? namespace : ANY_NAMESPACE;
       }
 
       public String getPrefix(String namespaceURI) {

@@ -91,6 +91,20 @@ public class XPathHelperTest {
     assertFalse(XPathHelper.isTextValueMatching(contentStr, "qualifieddc[dc:type='scientific']"));
   }
 
+  /** A rule must not make the write of an item fail because the content lacks a namespace. */
+  @Test
+  public void testPrefixTheContentDoesNotDeclare() throws XPathExpressionException, SAXException {
+    String contentStr = "<record xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xml:lang=\"de\">"
+        + "<dc:type>magazine</dc:type></record>";
+
+    assertFalse(XPathHelper.isTextValueMatching(contentStr, "//marc:record"));
+    assertFalse(XPathHelper.isTextValueMatching(contentStr, "record[marc:leader or dc:type='book']"));
+    assertTrue(XPathHelper.isTextValueMatching(contentStr, "record[marc:leader or dc:type='magazine']"));
+    // the prefix xml is always bound
+    assertTrue(XPathHelper.isTextValueMatching(contentStr, "record[@xml:lang='de']"));
+    assertFalse(XPathHelper.isTextValueMatching(contentStr, "record[@xml:lang='en']"));
+  }
+
   @Test
   public void testMarc() throws XPathExpressionException, SAXException {
     String contentStr = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n" +
