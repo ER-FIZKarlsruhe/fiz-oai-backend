@@ -31,6 +31,7 @@ import jakarta.ws.rs.container.ContainerRequestFilter;
 import jakarta.ws.rs.container.PreMatching;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.PathSegment;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.Response.Status;
 import jakarta.ws.rs.ext.Provider;
@@ -132,7 +133,7 @@ public class ApiKeyFilter implements ContainerRequestFilter {
       return;
     }
     if (matches(readApiKey, presentedBytes)) {
-      if (isAdminInfo(path)) {
+      if (isAdminInfo(routedPath(request))) {
         reject(request, Status.FORBIDDEN, "Read API key cannot read the backend's configuration", method, path);
         return;
       }
@@ -150,7 +151,27 @@ public class ApiKeyFilter implements ContainerRequestFilter {
     return normalized.equals("info/version");
   }
 
-  /** Constant-time comparison, so response timing does not reveal how much of a key matched. */
+  /**
+   * The path as the resource matching sees it: without matrix parameters and without empty
+   * segments. Jersey removes matrix parameters before it matches a resource, so
+   * {@code /info;x=1/configuration} reaches /info/configuration; a check on the path as it was
+   * sent would not recognise it.
+   */
+  private static String routedPath(ContainerRequestContext request) {
+    StringBuilder routed = new StringBuilder();
+    for (PathSegment segment : request.getUriInfo().getPathSegments()) {
+      String name = segment.getPath();
+      if (name == null || name.isEmpty()) {
+        continue;
+      }
+      if (routed.length() > 0) {
+        routed.append('/');
+      }
+      routed.append(name);
+    }
+    return routed.toString();
+  }
+
   /**
    * /info/configuration and /info/pool describe the installation; only the full key may read
    * them, and so it is for every other path below /info that is not named here.
@@ -165,6 +186,7 @@ public class ApiKeyFilter implements ContainerRequestFilter {
     return normalized.equals("info") || normalized.startsWith("info/");
   }
 
+  /** Constant-time comparison, so response timing does not reveal how much of a key matched. */
   private static boolean matches(byte[] expected, byte[] presented) {
     return expected != null && MessageDigest.isEqual(expected, presented);
   }

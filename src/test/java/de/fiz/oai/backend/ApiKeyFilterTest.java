@@ -49,6 +49,13 @@ public class ApiKeyFilterTest {
       return "1.0";
     }
 
+    /** Stands for a path below /info that only the full key may read. */
+    @GET
+    @Path("info/secret")
+    public String secret() {
+      return "secret";
+    }
+
     @GET
     @Path("item")
     public String getItem() {
@@ -144,6 +151,43 @@ public class ApiKeyFilterTest {
         assertEquals(404, get(path, API_KEY), path);
       }
       assertEquals(200, get("info/version", READ_API_KEY));
+    }
+
+    /**
+     * Jersey removes matrix parameters before it matches a resource, so these paths reach
+     * /info/secret. The read key must be refused for them as for the plain path.
+     */
+    @Test
+    void readApiKeyCannotReadTheConfigurationWithMatrixParameters() {
+      assertEquals(403, get("info/secret", READ_API_KEY));
+      for (String path : new String[] { "info;x=1/secret", "info;/secret", "info/secret;x=1", "info;a=1;b=2/secret;c",
+          "info;x=1/configuration", "info;/pool", "info;x=1" }) {
+        assertEquals(403, get(path, READ_API_KEY), path);
+        assertEquals(401, get(path, null), path);
+      }
+      // the paths do reach the resource: the full key gets its answer
+      for (String path : new String[] { "info;x=1/secret", "info;/secret", "info/secret;x=1", "info;a=1;b=2/secret;c" }) {
+        assertEquals(200, get(path, API_KEY), path);
+      }
+    }
+
+    @Test
+    void readApiKeyCannotReadTheConfigurationWithEmptySegments() {
+      for (String path : new String[] { "/info/secret", "info//secret", "info/secret/" }) {
+        assertEquals(403, get(path, READ_API_KEY), path);
+      }
+    }
+
+    @Test
+    void matrixParametersDoNotOpenOtherPaths() {
+      // the health check stays open for its exact path only
+      assertEquals(401, get("info/version;x=1", null));
+      assertEquals(401, get("item;x=1", null));
+      // what the read key may read, it may read with matrix parameters too
+      assertEquals(200, get("item;x=1", READ_API_KEY));
+      assertEquals(200, get("info/version;x=1", READ_API_KEY));
+      assertEquals(404, get("info;x=1/repository", READ_API_KEY));
+      assertEquals(403, post("item;x=1", READ_API_KEY));
     }
 
     /** The oai-provider has the read key and needs /info/repository for its Identify response. */
