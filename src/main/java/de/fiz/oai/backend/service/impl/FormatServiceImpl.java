@@ -75,7 +75,7 @@ public class FormatServiceImpl implements FormatService {
   
   /** The provider publishes both values in ListMetadataFormats. */
   private static void validate(Format format) {
-    InputValidator.requireAbsoluteUri(format.getSchemaLocation(), "Format schemaLocation");
+    InputValidator.requireHttpUrl(format.getSchemaLocation(), "Format schemaLocation");
     InputValidator.requireAbsoluteUri(format.getSchemaNamespace(), "Format schemaNamespace");
   }
 

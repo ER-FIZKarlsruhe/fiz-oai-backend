@@ -7,6 +7,8 @@ All notable changes to this project will be documented in this file.
 ### Upgrade notes
 
 * `POST /set` and `PUT /set/{setSpec}` answer 400 if an XPath rule of the set (`xPaths`) is not a valid XPath 1.0 expression that selects nodes, or uses a variable. Before, such a set was stored, and every write of an item in that format then failed with 500. Sets that are already stored are not checked: correct a rule that the log reports as failing.
+* Refreshing the search index is `POST /reindex/commit`; `GET /reindex/commit` is answered with 405. It changes the state of the index, so it needs the full API key. Change scripts that call it.
+* The `schemaLocation` of a format must be an http or https URL; `POST /format` and `PUT /format/{metadataPrefix}` answer 400 for anything else (e.g. `file:` or `urn:`). The `schemaNamespace` can still be any absolute URI. Formats that are already stored are not checked.
 
 ### Fixed
 

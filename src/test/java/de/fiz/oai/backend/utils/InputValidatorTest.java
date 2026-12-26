@@ -71,6 +71,21 @@ public class InputValidatorTest {
   }
 
   @Test
+  public void httpUrlsAreAccepted() {
+    assertDoesNotThrow(() -> InputValidator.requireHttpUrl("http://www.openarchives.org/OAI/2.0/oai_dc.xsd", "x"));
+    assertDoesNotThrow(() -> InputValidator.requireHttpUrl("HTTPS://example.org:8443/schema.xsd?a=1", "x"));
+  }
+
+  @Test
+  public void otherValuesAreRejectedAsHttpUrl() {
+    for (String value : new String[] { null, "", "schema.xsd", "//example.org/schema.xsd", "file:///etc/passwd",
+        "ftp://example.org/schema.xsd", "urn:example:ns", "jar:http://example.org/a.jar!/schema.xsd", "http:schema.xsd",
+        "http:///schema.xsd", "http://example.org/a b", "http://example.org/\"><x/>", "javascript:alert(1)" }) {
+      assertThrows(BadRequestException.class, () -> InputValidator.requireHttpUrl(value, "x"), value);
+    }
+  }
+
+  @Test
   public void otherValuesAreRejectedAsUri() {
     for (String value : new String[] { null, "", "schema.xsd", "http://example.org/a b",
         "http://example.org/\"><x/>" }) {

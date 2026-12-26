@@ -17,9 +17,6 @@ package de.fiz.oai.backend.service.impl;
 
 import de.fiz.oai.backend.utils.InputValidator;
 import java.io.IOException;
-import java.io.InputStreamReader;
-import java.io.StringReader;
-import java.net.URL;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
@@ -28,12 +25,6 @@ import java.util.stream.Stream;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response.Status;
-import javax.xml.XMLConstants;
-import javax.xml.transform.Source;
-import javax.xml.transform.stream.StreamSource;
-import javax.xml.validation.Schema;
-import javax.xml.validation.SchemaFactory;
-import javax.xml.validation.Validator;
 import javax.xml.xpath.XPathExpressionException;
 
 import org.apache.commons.collections4.CollectionUtils;
@@ -56,7 +47,6 @@ import de.fiz.oai.backend.dao.DAOFormat;
 import de.fiz.oai.backend.dao.DAOItem;
 import de.fiz.oai.backend.dao.DAOSet;
 import de.fiz.oai.backend.exceptions.AlreadyExistsException;
-import de.fiz.oai.backend.exceptions.FormatValidationException;
 import de.fiz.oai.backend.exceptions.NotFoundException;
 import de.fiz.oai.backend.exceptions.UnknownFormatException;
 import de.fiz.oai.backend.models.Content;
@@ -177,10 +167,6 @@ public class ItemServiceImpl implements ItemService {
         if (ingestFormat == null) {
             throw new UnknownFormatException("Cannot find a Format for the given ingestFormat: " + item.getIngestFormat());
         }
-
-        // Validate xml against xsd
-        // validate(ingestFormat.getSchemaLocation(), new
-        // String(item.getContent().getContent(), "UTF-8"));
 
         // Namespace and schema location must be the ones of the format (OAI-PMH 3.4)
         ContentFormatChecker.checkClientContent(item.getContent(), ingestFormat);
@@ -449,33 +435,6 @@ public class ItemServiceImpl implements ItemService {
           throw new IOException(e);
       }
   }
-
-    /**
-     * Validate xml against an XSD schemaLocation
-     *
-     * @param schemaLocation
-     * @param xml
-     * @throws IOException
-     */
-    private void validate(String schemaLocation, String xml) throws IOException {
-        URL schemaLocationUrl = new URL(schemaLocation);
-        try {
-            Source xsdSource = new StreamSource(new InputStreamReader(schemaLocationUrl.openStream()));
-            SchemaFactory schemaFactory = SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI);
-            schemaFactory.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
-            schemaFactory.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
-
-            Schema schema = schemaFactory.newSchema(xsdSource);
-            Validator validator = schema.newValidator();
-            validator.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
-            validator.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
-
-            Source xmlSource = new StreamSource(new StringReader(xml));
-            validator.validate(xmlSource);
-        } catch (SAXException e) {
-            throw new FormatValidationException(e.getMessage(), e);
-        }
-    }
 
     /**
      * How this backend treats deleted items: the property deletedRecord, persistent if it is

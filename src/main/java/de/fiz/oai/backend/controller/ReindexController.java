@@ -104,7 +104,8 @@ public class ReindexController extends AbstractController {
     
   }
 
-  @GET
+  // POST: it refreshes the search index, so it is not for the read API key
+  @POST
   @Path("/commit")
   @Operation(summary = "Commit reindexing changes")
   @ApiResponses({

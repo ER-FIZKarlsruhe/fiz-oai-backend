@@ -110,4 +110,24 @@ public final class InputValidator {
     }
     throw new BadRequestException(what + " must be an absolute URI");
   }
+
+  /**
+   * The value must be an http or https URL with a host, e.g. the location of a schema. Harvesters
+   * fetch that location; a file: URL or another scheme has no place there.
+   */
+  public static void requireHttpUrl(String value, String what) {
+    try {
+      if (value != null) {
+        URI uri = new URI(value);
+        String scheme = uri.getScheme();
+        if (("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) && uri.getHost() != null
+            && !uri.getHost().isEmpty()) {
+          return;
+        }
+      }
+    } catch (URISyntaxException e) {
+      // rejected below
+    }
+    throw new BadRequestException(what + " must be an http or https URL");
+  }
 }
