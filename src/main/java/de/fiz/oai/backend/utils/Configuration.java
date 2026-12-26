@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Reader;
+import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Map;
 import java.util.Map.Entry;
@@ -115,24 +116,23 @@ public class Configuration {
         return confFolderPath;
     }
 
+    /**
+     * Reads the configuration from the configuration folder or, if there is none, from the
+     * classpath. The working directory of the server is not searched: whoever can write there
+     * must not be able to configure the backend.
+     */
     protected boolean readConfigFromFile(String folder, String filename) {
-
-        File file = new File(folder, filename);
-        try {
-            Reader reader = new InputStreamReader(new FileInputStream(file), "UTF-8");
-            try {
+        if (folder != null) {
+            File file = new File(folder, filename);
+            try (Reader reader = new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8)) {
                 properties.load(reader);
                 return true;
             }
-            finally {
-                reader.close();
+            catch (IOException e) {
+                LOGGER.error("Unable to read property file: {}", file.getAbsolutePath(), e);
             }
         }
-        catch (Exception e) {
-            LOGGER.error("Unable to read property file: {}", file.getAbsolutePath(), e);
-        }
-        try {
-            InputStream in = Configuration.class.getClassLoader().getResourceAsStream(filename);
+        try (InputStream in = Configuration.class.getClassLoader().getResourceAsStream(filename)) {
             if (in != null) {
                 properties.load(in);
                 return true;
@@ -140,16 +140,6 @@ public class Configuration {
         }
         catch (IOException e) {
             LOGGER.error("Unable to read properties from ClassLoader", e);
-        }
-        try {
-            InputStream in = new FileInputStream(filename);
-            if (in != null) {
-                properties.load(in);
-                return true;
-            }
-        }
-        catch (IOException e) {
-            LOGGER.warn("Could not open " + filename, e);
         }
         return false;
     }

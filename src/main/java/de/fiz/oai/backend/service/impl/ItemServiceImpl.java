@@ -363,6 +363,35 @@ public class ItemServiceImpl implements ItemService {
     }
   }
   
+    /** Rules already reported as failing: set spec, format and expression. */
+    private final Set<String> reportedRules = ConcurrentHashMap.newKeySet();
+
+    /**
+     * Whether the content matches the XPath rule of the set.
+     * <p>
+     * A rule that cannot be evaluated matches nothing. New rules are checked when a set is
+     * written (SetServiceImpl), but a set stored by an earlier version can still hold such a
+     * rule, and it must not make every write and reindex of an item in that format fail. The
+     * log names the rule once, as an error; the set then has no members through it until the
+     * rule is corrected and the index rebuilt.
+     *
+     * @throws SAXException if the content is not well-formed XML: that is not the rule's fault
+     */
+    private boolean matchesRule(de.fiz.oai.backend.models.Set set, Content content, String xPath) throws SAXException {
+        try {
+            return XPathHelper.isTextValueMatching(content.getContent(), xPath);
+        } catch (XPathExpressionException | RuntimeException e) {
+            if (reportedRules.add(set.getSpec() + "|" + content.getFormat() + "|" + xPath)) {
+                LOGGER.error("The XPath rule of the set {} for the format {} cannot be evaluated and matches nothing."
+                        + " Correct it with PUT /set/{}: {}", set.getSpec(), content.getFormat(), set.getSpec(), xPath, e);
+            } else {
+                LOGGER.debug("Skipping the failing XPath rule of the set {} for the format {} (item {})",
+                        set.getSpec(), content.getFormat(), content.getIdentifier());
+            }
+            return false;
+        }
+    }
+
   public void addFormatsAndSets(Item item) throws IOException {
       try {
           // Add all available formats
@@ -387,7 +416,7 @@ public class ItemServiceImpl implements ItemService {
                       for (final Content pickedContent : allContents) {
                           if (xPaths.containsKey(pickedContent.getFormat())) {
                               final String xPathToCheck = xPaths.get(pickedContent.getFormat());
-                              if (XPathHelper.isTextValueMatching(pickedContent.getContent(), xPathToCheck)) {
+                              if (matchesRule(pickedSet, pickedContent, xPathToCheck)) {
                                   // the spec identifies the set (setSpec), not its display name
                                   itemSets.add(pickedSet.getSpec());
                               }
@@ -430,8 +459,8 @@ public class ItemServiceImpl implements ItemService {
           }
 
           item.setSets(itemSets.stream().toList());
-      } catch(SAXException| XPathExpressionException e) {
-          //Rethrow Exceptions from XPathHelper as IOException
+      } catch (SAXException e) {
+          // a content that is not well-formed XML
           throw new IOException(e);
       }
   }

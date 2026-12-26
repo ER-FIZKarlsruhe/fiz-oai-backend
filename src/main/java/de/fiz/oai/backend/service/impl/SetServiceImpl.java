@@ -105,11 +105,6 @@ public class SetServiceImpl implements SetService {
   }
 
   @Override
-  public void migrateOaiSets() throws IOException {
-    daoSet.migrate();
-  }
-
-  @Override
   public ListSetsResult listSets(String resumptionToken) {
     ListSetsResult result = daoSet.listSets(resumptionToken);
     return result;

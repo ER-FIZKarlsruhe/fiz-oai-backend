@@ -6,9 +6,13 @@ All notable changes to this project will be documented in this file.
 
 ### Upgrade notes
 
-* `POST /set` and `PUT /set/{setSpec}` answer 400 if an XPath rule of the set (`xPaths`) is not a valid XPath 1.0 expression that selects nodes, or uses a variable. Before, such a set was stored, and every write of an item in that format then failed with 500. Sets that are already stored are not checked: correct a rule that the log reports as failing.
+* `POST /set` and `PUT /set/{setSpec}` answer 400 if an XPath rule of the set (`xPaths`) is not a valid XPath 1.0 expression that selects nodes, or uses a variable. Before, such a set was stored, and every write of an item in that format then failed with 500. A set that is already stored with such a rule no longer makes these writes fail: the rule matches nothing, and the log names it once as an error ("cannot be evaluated and matches nothing"). Correct it with `PUT /set/{setSpec}` and rebuild the search index.
 * Refreshing the search index is `POST /reindex/commit`; `GET /reindex/commit` is answered with 405. It changes the state of the index, so it needs the full API key. Change scripts that call it.
 * The `schemaLocation` of a format must be an http or https URL; `POST /format` and `PUT /format/{metadataPrefix}` answer 400 for anything else (e.g. `file:` or `urn:`). The `schemaNamespace` can still be any absolute URI. Formats that are already stored are not checked.
+
+* `POST /set/migrateOaiSets` is removed. It was the one-time migration of the set table for the upgrade to 1.6.0, and it dropped and rebuilt the table on every call. An installation that is still older than 1.6.0 has to be upgraded to a version from 1.6.0 to 1.8.0 first and migrated there.
+* The configuration file is read from the configuration folder (`oai.backend.conf.folder`, or `conf` of Tomcat) or from the classpath. A `fiz-oai-backend.properties` in the working directory of the server is no longer read.
+* The Docker image runs Tomcat without a shutdown port (8005). Stop the container with `docker stop`.
 
 ### Fixed
 

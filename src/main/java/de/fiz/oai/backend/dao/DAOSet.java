@@ -61,12 +61,6 @@ public interface DAOSet {
     void delete(String name) throws IOException;
 
     /**
-     * Migrate Cassandra-Table oai_set to get set_spec as primkey.
-     *
-     */
-    void migrate() throws IOException;
-
-    /**
      * List all sets matching the  resumptionToken
      * @param resumptionToken
      * @return
